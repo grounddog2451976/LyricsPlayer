@@ -26,10 +26,15 @@
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "msimg32.lib")
 
+#define IDC_INFO_DLG_CLOSE 9901
+
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
+
+
+
 
 
 BEGIN_MESSAGE_MAP(CWatermarkListBox, CListBox)
@@ -37,6 +42,23 @@ BEGIN_MESSAGE_MAP(CWatermarkListBox, CListBox)
 	ON_WM_PAINT()
 END_MESSAGE_MAP()
 
+BEGIN_MESSAGE_MAP(CCoverPreviewDlg, CWnd)
+	ON_WM_PAINT()
+	ON_WM_ERASEBKGND()
+	ON_WM_LBUTTONUP()
+	ON_WM_KEYDOWN()
+	ON_WM_CLOSE()
+END_MESSAGE_MAP()
+
+BEGIN_MESSAGE_MAP(CTrackInfoDlg, CWnd)
+	ON_WM_PAINT()
+	ON_WM_ERASEBKGND()
+	ON_WM_VSCROLL()
+	ON_WM_MOUSEWHEEL()
+	ON_BN_CLICKED(IDC_INFO_DLG_CLOSE, &CTrackInfoDlg::OnBnClickedClose)
+	ON_WM_KEYDOWN()
+	ON_WM_CLOSE()
+END_MESSAGE_MAP()
 
 
 CLyricsPlayerDlg::CLyricsPlayerDlg(CWnd* pParent /*=NULL*/)
@@ -105,7 +127,7 @@ void CLyricsPlayerDlg::DoDataExchange(CDataExchange* pDX) {
 	DDX_Control(pDX, IDC_CHK_LYRICS_ITALIC, m_chkLyricsItalic);
 	DDX_Control(pDX, IDC_COMBO_PLAYMODE, m_cmbPlayMode);
 	DDX_Control(pDX, IDC_SLIDER_WATERMARK_ALPHA, m_sliderWatermarkAlpha);
-
+	DDX_Control(pDX, IDC_BTN_INFO, m_btnInfo);
 }
 
 BEGIN_MESSAGE_MAP(CLyricsPlayerDlg, CDialogEx)
@@ -160,7 +182,8 @@ BEGIN_MESSAGE_MAP(CLyricsPlayerDlg, CDialogEx)
 	ON_BN_CLICKED(IDC_CHECK_MUSICBRAINZ, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
 	ON_BN_CLICKED(IDC_CHECK_DEEZER, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
 	ON_BN_CLICKED(IDC_CHECK_LRCGET, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
-
+	ON_WM_SETCURSOR()
+	ON_BN_CLICKED(IDC_BTN_INFO, &CLyricsPlayerDlg::OnBnClickedBtnInfo)
 END_MESSAGE_MAP()
 
 
@@ -210,11 +233,44 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 	Gdiplus::GdiplusStartupInput gdiplusStartupInput;
 	Gdiplus::GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, NULL);
 
+	if (m_btnInfo.GetSafeHwnd()) {
+		m_btnInfo.ModifyStyle(0, BS_BITMAP);
+
+		CBitmap rawBmp;
+		if (rawBmp.LoadBitmap(IDB_INFO)) {
+			BITMAP bm = { 0 };
+			rawBmp.GetBitmap(&bm);
+
+			CClientDC dcScreen(this);
+			CDC srcDC, dstDC;
+			srcDC.CreateCompatibleDC(&dcScreen);
+			dstDC.CreateCompatibleDC(&dcScreen);
+
+			CBitmap* pOldSrc = srcDC.SelectObject(&rawBmp);
+
+			m_bmpInfo.DeleteObject();
+			m_bmpInfo.CreateCompatibleBitmap(&dcScreen, 16, 16);
+			CBitmap* pOldDst = dstDC.SelectObject(&m_bmpInfo);
+
+			// Button-Hintergrund füllen & Bitmap sauber auf 16x16 skalieren
+			dstDC.FillSolidRect(0, 0, 16, 16, GetSysColor(COLOR_BTNFACE));
+			dstDC.SetStretchBltMode(HALFTONE);
+			dstDC.StretchBlt(0, 0, 16, 16, &srcDC, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+
+			dstDC.SelectObject(pOldDst);
+			srcDC.SelectObject(pOldSrc);
+
+			m_btnInfo.SetBitmap(m_bmpInfo);
+		}
+	}
+
+
+
 	if (m_picSpinner.GetSafeHwnd()) {
 		m_picSpinner.ModifyStyle(0, SS_NOTIFY);
 		m_picSpinner.ShowWindow(SW_SHOW);
 	}
-	LoadAnimatedSpinnerGif(IDR_GIF_LOADING);
+	//LoadAnimatedSpinnerGif(IDR_GIF_LOADING);
 
 	m_listLyrics.SetWatermark(IDB_BMP_BUCH, COLOR_PARCHMENT, COLOR_TEXT_TIME);
 
@@ -2154,7 +2210,6 @@ void CLyricsPlayerDlg::UpdateLayout() {
 
 
 
-
 BOOL CLyricsPlayerDlg::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message) {
 	if (m_isScanning) {
 		::SetCursor(AfxGetApp()->LoadStandardCursor(IDC_WAIT));
@@ -2169,10 +2224,70 @@ BOOL CLyricsPlayerDlg::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message) {
 		::SetCursor(AfxGetApp()->LoadStandardCursor(IDC_SIZEWE));
 		return TRUE;
 	}
+
+	if (nHitTest == HTCLIENT && HasClickableCover() && m_picCover.GetSafeHwnd()) {
+		CRect coverRect;
+		m_picCover.GetWindowRect(&coverRect);
+		ScreenToClient(&coverRect);
+
+		if (coverRect.PtInRect(pt)) {
+			::SetCursor(::LoadCursor(NULL, IDC_HAND));
+			return TRUE;
+		}
+	}
+
 	return CDialogEx::OnSetCursor(pWnd, nHitTest, message);
 }
 
 
+
+
+bool CLyricsPlayerDlg::HasClickableCover() const {
+	if (m_currentCoverPath.IsEmpty() || m_currentCoverPath == L"NONE") return false;
+	if (m_currentCoverPath == L"APIC") return (m_pEmbeddedCover != nullptr);
+	return true;
+}
+
+
+/*
+void CLyricsPlayerDlg::OnLButtonUp(UINT nFlags, CPoint point) {
+	if (HasClickableCover() && m_picCover.GetSafeHwnd()) {
+		CRect coverRect;
+		m_picCover.GetWindowRect(&coverRect);
+		ScreenToClient(&coverRect);
+
+		if (coverRect.PtInRect(point)) {
+			Gdiplus::Image* pFullImg = nullptr;
+			bool mustDeleteImg = false;
+
+			if (m_currentCoverPath == L"APIC" && m_pEmbeddedCover != nullptr) {
+				pFullImg = m_pEmbeddedCover;
+			}
+			else if (!m_currentCoverPath.IsEmpty() && m_currentCoverPath != L"NONE") {
+#ifdef _DEBUG
+#undef new
+#endif
+				pFullImg = Gdiplus::Image::FromFile(m_currentCoverPath);
+#ifdef _DEBUG
+#define new DEBUG_NEW
+#endif
+				mustDeleteImg = true;
+			}
+
+			if (pFullImg != nullptr && pFullImg->GetLastStatus() == Gdiplus::Ok) {
+				CCoverPreviewDlg previewDlg(pFullImg);
+				previewDlg.ShowModalCentered(this);
+			}
+
+			if (mustDeleteImg && pFullImg != nullptr) {
+				delete pFullImg;
+			}
+			return;
+		}
+	}
+
+	CDialogEx::OnLButtonUp(nFlags, point);
+}*/
 
 
 
@@ -2204,6 +2319,10 @@ void CLyricsPlayerDlg::OnMouseMove(UINT nFlags, CPoint point) {
 	CDialogEx::OnMouseMove(nFlags, point);
 }
 
+
+
+
+
 void CLyricsPlayerDlg::OnLButtonUp(UINT nFlags, CPoint point) {
 	if (m_isDraggingSplitter) {
 		DrawSplitterTrackLine(m_splitterX); // Vorschau-Linie entfernen
@@ -2212,9 +2331,50 @@ void CLyricsPlayerDlg::OnLButtonUp(UINT nFlags, CPoint point) {
 
 		UpdateLayout(); // Controls EINMALIG sauber auf die neue Position setzen
 		RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+		return;
 	}
+
+	if (HasClickableCover() && m_picCover.GetSafeHwnd()) {
+		CRect coverRect;
+		m_picCover.GetWindowRect(&coverRect);
+		ScreenToClient(&coverRect);
+
+		if (coverRect.PtInRect(point)) {
+			Gdiplus::Image* pFullImg = nullptr;
+			bool mustDeleteImg = false;
+
+			if (m_currentCoverPath == L"APIC" && m_pEmbeddedCover != nullptr) {
+				pFullImg = m_pEmbeddedCover;
+			}
+			else if (!m_currentCoverPath.IsEmpty() && m_currentCoverPath != L"NONE") {
+#ifdef _DEBUG
+#undef new
+#endif
+				pFullImg = Gdiplus::Image::FromFile(m_currentCoverPath);
+#ifdef _DEBUG
+#define new DEBUG_NEW
+#endif
+				mustDeleteImg = true;
+			}
+
+			if (pFullImg != nullptr && pFullImg->GetLastStatus() == Gdiplus::Ok) {
+				CCoverPreviewDlg previewDlg(pFullImg);
+				previewDlg.ShowModalCentered(this);
+			}
+
+			if (mustDeleteImg && pFullImg != nullptr) {
+				delete pFullImg;
+			}
+			return;
+		}
+	}
+
 	CDialogEx::OnLButtonUp(nFlags, point);
 }
+
+
+
+
 
 
 void CLyricsPlayerDlg::DrawSplitterTrackLine(int x) {
@@ -4602,13 +4762,26 @@ UINT AFX_CDECL CLyricsPlayerDlg::UpdateLibraryThreadProc(LPVOID pParam) {
 	}
 
 	CString debugSummary;
-	debugSummary.Format(
+/*	debugSummary.Format(
 		L"DB-Einträge: %d | Gefunden auf HDD: %d\nNeue Cover: %d | Neue Lyrics: %d\nFlags: iTunes=%d, MB=%d, Deezer=%d, LRC=%d\n\n%s",
 		total, existingFiles, coversSaved, lyricsSaved,
 		useItunes ? 1 : 0, useMusicBrainz ? 1 : 0, useDeezer ? 1 : 0, useLrcGet ? 1 : 0,
-		firstSampleInfo);
-	::MessageBox(pDlg->GetSafeHwnd(), debugSummary, L"Update-Diagnose", MB_ICONINFORMATION);
+		firstSampleInfo);*/
 
+	debugSummary.Format(
+		L"Die Aktualisierung der Musikbibliothek wurde abgeschlossen:\n\n"
+		L"• Neue Album-Cover geladen: %d\n"
+		L"• Neue Songtexte (.lrc) geladen: %d\n"
+		L"• Datenbank-Einträge: %d",
+		L"• Gefunden auf der Festplatte: %d",
+		coversSaved,
+		lyricsSaved,
+		total,
+		existingFiles
+		);
+
+	//::MessageBox(pDlg->GetSafeHwnd(), debugSummary, L"Update-Diagnose", MB_ICONINFORMATION);
+	AfxMessageBox(debugSummary, MB_OK | MB_ICONINFORMATION);
 	// 3. Nach dem Update das TreeView frisch mit den neuen Covern aus der DB laden
 	return LoadOnlyThreadProc(pDlg);
 }
@@ -8412,3 +8585,526 @@ void CLyricsPlayerDlg::CancelDatabaseLoad() {
 	m_bCancelThread = true;
 	m_eventBatchDone.SetEvent();
 }
+
+
+
+
+
+CCoverPreviewDlg::CCoverPreviewDlg(Gdiplus::Image* pImage)
+	: m_pImg(pImage), m_bClosed(false) {
+}
+
+CCoverPreviewDlg::~CCoverPreviewDlg() {
+}
+
+void CCoverPreviewDlg::ShowModalCentered(CWnd* pParent) {
+	if (m_pImg == nullptr || m_pImg->GetLastStatus() != Gdiplus::Ok) return;
+
+	int origW = static_cast<int>(m_pImg->GetWidth());
+	int origH = static_cast<int>(m_pImg->GetHeight());
+	if (origW <= 0 || origH <= 0) return;
+
+	// Arbeitsbereich (WorkArea) des aktuellen Monitors ermitteln (ohne Taskleiste)
+	HMONITOR hMon = MonitorFromWindow(pParent ? pParent->GetSafeHwnd() : NULL, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO mi = { sizeof(mi) };
+	GetMonitorInfo(hMon, &mi);
+
+	int maxW = static_cast<int>((mi.rcWork.right - mi.rcWork.left) * 0.90);
+	int maxH = static_cast<int>((mi.rcWork.bottom - mi.rcWork.top) * 0.90);
+
+	// Originalgröße beibehalten, aber proportional auf Monitorgröße begrenzen
+	double scale = 1.0;
+	if (origW > maxW || origH > maxH) {
+		double scaleW = static_cast<double>(maxW) / origW;
+		double scaleH = static_cast<double>(maxH) / origH;
+		scale = (scaleW < scaleH) ? scaleW : scaleH;
+	}
+
+	int clientW = static_cast<int>(origW * scale + 0.5);
+	int clientH = static_cast<int>(origH * scale + 0.5);
+
+	DWORD dwStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
+	DWORD dwExStyle = WS_EX_DLGMODALFRAME;
+
+	CRect winRect(0, 0, clientW, clientH);
+	AdjustWindowRectEx(&winRect, dwStyle, FALSE, dwExStyle);
+
+	int winW = winRect.Width();
+	int winH = winRect.Height();
+	int posX = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - winW) / 2;
+	int posY = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - winH) / 2;
+
+	CString wndClass = AfxRegisterWndClass(CS_DBLCLKS, ::LoadCursor(NULL, IDC_ARROW), (HBRUSH)GetStockObject(BLACK_BRUSH), NULL);
+	if (!CreateEx(dwExStyle, wndClass, L"Album-Cover (Klick oder ESC zum Schließen)", dwStyle, posX, posY, winW, winH, pParent ? pParent->GetSafeHwnd() : NULL, NULL)) {
+		return;
+	}
+
+	if (pParent != nullptr) pParent->EnableWindow(FALSE);
+	SetFocus();
+
+	// Modale Nachrichtenschleife bis zum Schließen
+	MSG msg;
+	while (!m_bClosed && ::GetMessage(&msg, NULL, 0, 0)) {
+		if (!PreTranslateMessage(&msg)) {
+			::TranslateMessage(&msg);
+			::DispatchMessage(&msg);
+		}
+	}
+
+	if (pParent != nullptr) {
+		pParent->EnableWindow(TRUE);
+		pParent->SetForegroundWindow();
+	}
+	if (GetSafeHwnd()) DestroyWindow();
+}
+
+BOOL CCoverPreviewDlg::OnEraseBkgnd(CDC* pDC) {
+	return TRUE;
+}
+
+void CCoverPreviewDlg::OnPaint() {
+	CPaintDC dc(this);
+	CRect rc;
+	GetClientRect(&rc);
+
+	if (m_pImg != nullptr) {
+		Gdiplus::Graphics g(dc.GetSafeHdc());
+		g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+		g.DrawImage(m_pImg, 0, 0, rc.Width(), rc.Height());
+	}
+}
+
+void CCoverPreviewDlg::OnLButtonUp(UINT nFlags, CPoint point) {
+	m_bClosed = true;
+}
+
+void CCoverPreviewDlg::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags) {
+	if (nChar == VK_ESCAPE || nChar == VK_RETURN || nChar == VK_SPACE) {
+		m_bClosed = true;
+		return;
+	}
+	CWnd::OnKeyDown(nChar, nRepCnt, nFlags);
+}
+
+void CCoverPreviewDlg::OnClose() {
+	m_bClosed = true;
+}
+
+
+
+
+CTrackInfoDlg::CTrackInfoDlg(const std::vector<std::pair<CString, CString>>& fields)
+	: m_fields(fields), m_scrollPos(0), m_maxScroll(0), m_bClosed(false) {
+}
+
+CTrackInfoDlg::~CTrackInfoDlg() {
+	for (size_t i = 0; i < m_labels.size(); ++i) delete m_labels[i];
+	for (size_t i = 0; i < m_edits.size(); ++i) delete m_edits[i];
+}
+
+void CTrackInfoDlg::ShowModalCentered(CWnd* pParent) {
+	const int dlgW = 560;
+	const int rowH = 28;
+	const int headerPad = 14;
+	const int footerH = 46;
+
+	int contentH = static_cast<int>(m_fields.size()) * rowH + headerPad;
+	int visibleContentH = (std::min)(contentH, 460);
+	int clientH = visibleContentH + footerH;
+	m_maxScroll = (std::max)(0, contentH - visibleContentH);
+
+	DWORD dwStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | (m_maxScroll > 0 ? WS_VSCROLL : 0);
+	DWORD dwExStyle = WS_EX_DLGMODALFRAME;
+
+	CRect winRect(0, 0, dlgW, clientH);
+	AdjustWindowRectEx(&winRect, dwStyle, FALSE, dwExStyle);
+
+	CRect parentRect;
+	if (pParent) pParent->GetWindowRect(&parentRect);
+	else SystemParametersInfo(SPI_GETWORKAREA, 0, &parentRect, 0);
+
+	int posX = parentRect.left + (parentRect.Width() - winRect.Width()) / 2;
+	int posY = parentRect.top + (parentRect.Height() - winRect.Height()) / 2;
+
+	CString wndClass = AfxRegisterWndClass(0, ::LoadCursor(NULL, IDC_ARROW), (HBRUSH)(COLOR_BTNFACE + 1), NULL);
+	if (!CreateEx(dwExStyle, wndClass, L"Datei- & Datenbank-Informationen", dwStyle,
+		posX, posY, winRect.Width(), winRect.Height(), pParent ? pParent->GetSafeHwnd() : NULL, NULL)) {
+		return;
+	}
+
+	m_font.CreatePointFont(90, L"Segoe UI");
+	SetFont(&m_font);
+
+	if (m_maxScroll > 0) {
+		SCROLLINFO si = { sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS, 0, contentH, static_cast<UINT>(visibleContentH), 0 };
+		SetScrollInfo(SB_VERT, &si, TRUE);
+	}
+
+	for (size_t i = 0; i < m_fields.size(); ++i) {
+		CStatic* pLbl = new CStatic();
+		pLbl->Create(m_fields[i].first + L":", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, CRect(0, 0, 10, 10), this);
+		pLbl->SetFont(&m_font);
+		m_labels.push_back(pLbl);
+
+		CEdit* pEdit = new CEdit();
+		pEdit->Create(WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_READONLY, CRect(0, 0, 10, 10), this, 9000 + static_cast<UINT>(i));
+		pEdit->SetFont(&m_font);
+		pEdit->SetWindowText(m_fields[i].second);
+		m_edits.push_back(pEdit);
+	}
+
+	m_btnClose.Create(L"Schließen", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+		CRect(dlgW - 115, clientH - 36, dlgW - 15, clientH - 10), this, IDC_INFO_DLG_CLOSE);
+	m_btnClose.SetFont(&m_font);
+
+	RepositionFields();
+
+	if (pParent) pParent->EnableWindow(FALSE);
+	SetFocus();
+
+	MSG msg;
+	while (!m_bClosed && ::GetMessage(&msg, NULL, 0, 0)) {
+		if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+			m_bClosed = true;
+			break;
+		}
+		::TranslateMessage(&msg);
+		::DispatchMessage(&msg);
+	}
+
+	if (pParent) {
+		pParent->EnableWindow(TRUE);
+		pParent->SetForegroundWindow();
+	}
+	if (GetSafeHwnd()) DestroyWindow();
+}
+
+void CTrackInfoDlg::RepositionFields() {
+	CRect rc;
+	GetClientRect(&rc);
+	const int rowH = 28;
+	const int topPad = 12;
+	const int labelW = 165;
+	const int editX = 180;
+	const int editW = rc.Width() - editX - 14;
+	const int maxVisibleY = rc.Height() - 46;
+
+	for (size_t i = 0; i < m_labels.size(); ++i) {
+		int y = topPad + static_cast<int>(i) * rowH - m_scrollPos;
+		bool visible = (y + 22 > 0 && y < maxVisibleY);
+
+		m_labels[i]->MoveWindow(12, y + 3, labelW, 20, FALSE);
+		m_edits[i]->MoveWindow(editX, y, editW, 22, FALSE);
+		m_labels[i]->ShowWindow(visible ? SW_SHOW : SW_HIDE);
+		m_edits[i]->ShowWindow(visible ? SW_SHOW : SW_HIDE);
+	}
+	Invalidate(TRUE);
+}
+
+BOOL CTrackInfoDlg::OnEraseBkgnd(CDC* pDC) {
+	CRect rc;
+	GetClientRect(&rc);
+	pDC->FillSolidRect(&rc, GetSysColor(COLOR_BTNFACE));
+	return TRUE;
+}
+
+void CTrackInfoDlg::OnPaint() {
+	CPaintDC dc(this);
+}
+
+void CTrackInfoDlg::OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar) {
+	int newPos = m_scrollPos;
+	switch (nSBCode) {
+	case SB_LINEUP:      newPos -= 28; break;
+	case SB_LINEDOWN:    newPos += 28; break;
+	case SB_PAGEUP:      newPos -= 140; break;
+	case SB_PAGEDOWN:    newPos += 140; break;
+	case SB_THUMBTRACK:
+	case SB_THUMBPOSITION: newPos = static_cast<int>(nPos); break;
+	}
+	newPos = (std::max)(0, (std::min)(m_maxScroll, newPos));
+	if (newPos != m_scrollPos) {
+		m_scrollPos = newPos;
+		SetScrollPos(SB_VERT, m_scrollPos, TRUE);
+		RepositionFields();
+	}
+}
+
+BOOL CTrackInfoDlg::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt) {
+	if (m_maxScroll > 0) {
+		OnVScroll(zDelta > 0 ? SB_LINEUP : SB_LINEDOWN, 0, nullptr);
+		return TRUE;
+	}
+	return CWnd::OnMouseWheel(nFlags, zDelta, pt);
+}
+
+void CTrackInfoDlg::OnBnClickedClose() { m_bClosed = true; }
+void CTrackInfoDlg::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags) {
+	if (nChar == VK_ESCAPE) { m_bClosed = true; return; }
+	CWnd::OnKeyDown(nChar, nRepCnt, nFlags);
+}
+void CTrackInfoDlg::OnClose() { m_bClosed = true; }
+
+
+
+
+
+// --- Sammelt alle Metadaten aus Datei (MP3/FLAC/OGG/M4A) & SQLite-DB ohne Dubletten ---
+// --- Sammelt alle Metadaten aus Datei (MP3/FLAC/OGG/M4A) & SQLite-DB ohne Dubletten ---
+std::vector<std::pair<CString, CString>> CLyricsPlayerDlg::CollectAllTrackInfoFields(const CString& audioPath) {
+	std::vector<std::pair<CString, CString>> result;
+	std::set<std::wstring> seenKeys;
+
+	// Vereinheitlicht bekannte Tag-Namen, damit z.B. "TIT2", "TITLE" und DB-"Title" nicht doppelt erscheinen
+	auto normalizeKey = [](const CString& rawKey) -> CString {
+		CString k = rawKey;
+		k.Trim();
+		CString up = k;
+		up.MakeUpper();
+
+		if (up == L"TIT2" || up == L"TITLE" || up == L"©NAM") return L"Titel";
+		if (up == L"TPE1" || up == L"ARTIST" || up == L"©ART") return L"Interpret";
+		if (up == L"TPE2" || up == L"ALBUMARTIST" || up == L"ALBUM ARTIST" || up == L"AART") return L"Album-Interpret";
+		if (up == L"TALB" || up == L"ALBUM" || up == L"©ALB") return L"Album";
+		if (up == L"TYER" || up == L"TDRC" || up == L"DATE" || up == L"YEAR" || up == L"©DAY") return L"Jahr";
+		if (up == L"TCON" || up == L"GENRE" || up == L"©GEN") return L"Genre";
+		if (up == L"TRCK" || up == L"TRACKNUMBER" || up == L"TRACK" || up == L"TRKN") return L"Track-Nummer";
+		if (up == L"TPOS" || up == L"DISCNUMBER" || up == L"DISC" || up == L"DISK") return L"CD / Disc";
+		if (up == L"TCOM" || up == L"COMPOSER" || up == L"©WRT") return L"Komponist";
+		if (up == L"TPUB" || up == L"PUBLISHER" || up == L"ORGANIZATION" || up == L"LABEL") return L"Label / Herausgeber";
+		if (up == L"TCOP" || up == L"COPYRIGHT" || up == L"CPRT") return L"Copyright";
+		if (up == L"TSSE" || up == L"ENCODER" || up == L"ENCODEDBY" || up == L"©TOO") return L"Encoder";
+		if (up == L"COMM" || up == L"COMMENT" || up == L"DESCRIPTION" || up == L"©CMT") return L"Kommentar";
+		if (up == L"TBPM" || up == L"BPM" || up == L"TMPO") return L"BPM";
+		if (up == L"FILEPATH") return L"Dateipfad";
+		return k;
+	};
+
+	auto addUniqueField = [&](const CString& rawName, const CString& rawVal) {
+		CString val = rawVal;
+		val.Trim();
+		if (val.IsEmpty()) return;
+
+		CString label = normalizeKey(rawName);
+		std::wstring keyLower = label.GetString();
+		for (size_t i = 0; i < keyLower.size(); ++i) {
+			if (keyLower[i] >= L'A' && keyLower[i] <= L'Z') keyLower[i] += 32;
+		}
+		if (seenKeys.insert(keyLower).second) {
+			result.push_back(std::make_pair(label, val));
+		}
+	};
+
+	// 1. Standard-Tags aus der Audiodatei über ReadAudioTags
+	Mp3TagInfo tags = ReadAudioTags(audioPath);
+	addUniqueField(L"Titel", tags.title);
+	addUniqueField(L"Interpret", tags.artist);
+	addUniqueField(L"Album", tags.album);
+	addUniqueField(L"Jahr", tags.year);
+	addUniqueField(L"Genre", tags.genre);
+	addUniqueField(L"Track-Nummer", tags.track);
+	addUniqueField(L"Komponist", tags.composer);
+
+	// 2. Alle weiteren Roh-Metadaten direkt aus dem Datei-Header (ID3v2 / FLAC / OGG / M4A)
+	std::ifstream inFile(audioPath.GetString(), std::ios::binary);
+	if (inFile.is_open()) {
+		inFile.seekg(0, std::ios::end);
+		size_t fileSize = static_cast<size_t>(inFile.tellg());
+		inFile.seekg(0, std::ios::beg);
+
+		size_t readSize = (std::min)(fileSize, static_cast<size_t>(2 * 1024 * 1024));
+		if (readSize >= 12) {
+			std::vector<unsigned char> data(readSize);
+			inFile.read(reinterpret_cast<char*>(data.data()), readSize);
+
+			// A) MP3 ID3v2 Frames
+			if (IsMp3File(audioPath) && data[0] == 'I' && data[1] == 'D' && data[2] == '3') {
+				unsigned char verMajor = data[3];
+				size_t tagSize = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F);
+				size_t endPos = (std::min)(data.size(), 10 + tagSize);
+				size_t pos = 10;
+
+				while (pos + 10 <= endPos && data[pos] != 0) {
+					std::string fid(reinterpret_cast<char*>(&data[pos]), 4);
+					size_t fsize = (verMajor == 4)
+						? (((data[pos + 4] & 0x7F) << 21) | ((data[pos + 5] & 0x7F) << 14) | ((data[pos + 6] & 0x7F) << 7) | (data[pos + 7] & 0x7F))
+						: ((static_cast<size_t>(data[pos + 4]) << 24) | (static_cast<size_t>(data[pos + 5]) << 16) | (static_cast<size_t>(data[pos + 6]) << 8) | static_cast<size_t>(data[pos + 7]));
+					if (fsize == 0 || pos + 10 + fsize > endPos) break;
+
+					if (fid[0] == 'T' && fid != "TXXX" && fsize > 1) {
+						const unsigned char* p = &data[pos + 10];
+						CString textVal;
+						if (p[0] == 1 || p[0] == 2) {
+							size_t start = 1;
+							bool be = (p[0] == 2);
+							if (fsize >= 3 && p[1] == 0xFF && p[2] == 0xFE) { be = false; start = 3; }
+							else if (fsize >= 3 && p[1] == 0xFE && p[2] == 0xFF) { be = true; start = 3; }
+							std::wstring ws;
+							for (size_t k = start; k + 1 < fsize; k += 2) {
+								wchar_t ch = be ? static_cast<wchar_t>((p[k] << 8) | p[k + 1]) : static_cast<wchar_t>(p[k] | (p[k + 1] << 8));
+								if (ch != 0) ws.push_back(ch);
+							}
+							textVal = ws.c_str();
+						}
+						else {
+							std::string raw(reinterpret_cast<const char*>(&p[1]), fsize - 1);
+							textVal = (p[0] == 3) ? FromUtf8(raw.c_str()) : CString(raw.c_str());
+						}
+						addUniqueField(CString(fid.c_str()), textVal);
+					}
+					pos += 10 + fsize;
+				}
+			}
+			// B) FLAC Vorbis-Comments
+			else if (IsFlacFile(audioPath) && strncmp(reinterpret_cast<char*>(data.data()), "fLaC", 4) == 0) {
+				size_t pos = 4;
+				bool isLast = false;
+				while (!isLast && pos + 4 <= data.size()) {
+					isLast = (data[pos] & 0x80) != 0;
+					unsigned char bType = data[pos] & 0x7F;
+					uint32_t bSize = (static_cast<uint32_t>(data[pos + 1]) << 16) | (static_cast<uint32_t>(data[pos + 2]) << 8) | static_cast<uint32_t>(data[pos + 3]);
+					pos += 4;
+					if (pos + bSize > data.size()) break;
+
+					if (bType == 4 && bSize >= 8) {
+						size_t cPos = pos;
+						uint32_t vLen = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+						cPos += 4 + vLen;
+						if (cPos + 4 <= pos + bSize) {
+							uint32_t count = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+							cPos += 4;
+							for (uint32_t i = 0; i < count && cPos + 4 <= pos + bSize; ++i) {
+								uint32_t len = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+								cPos += 4;
+								if (cPos + len > pos + bSize) break;
+								std::string entry(reinterpret_cast<char*>(&data[cPos]), len);
+								cPos += len;
+
+								size_t eq = entry.find('=');
+								if (eq != std::string::npos) {
+									std::string k = entry.substr(0, eq);
+									std::string kUp = k;
+									for (size_t c = 0; c < kUp.size(); ++c) if (kUp[c] >= 'a' && kUp[c] <= 'z') kUp[c] -= 32;
+									if (kUp != "LYRICS" && kUp != "UNSYNCEDLYRICS" && kUp != "SYNCEDLYRICS") {
+										addUniqueField(FromUtf8(k.c_str()), FromUtf8(entry.substr(eq + 1).c_str()));
+									}
+								}
+							}
+						}
+						break;
+					}
+					pos += bSize;
+				}
+			}
+			// C) OGG Vorbis-Comments
+			else if (IsOggFile(audioPath)) {
+				const char* marker = "\x03vorbis";
+				auto it = std::search(data.begin(), data.end(), marker, marker + 7);
+				if (it != data.end()) {
+					size_t cPos = std::distance(data.begin(), it) + 7;
+					if (cPos + 4 <= data.size()) {
+						uint32_t vLen = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+						cPos += 4 + vLen;
+						if (cPos + 4 <= data.size()) {
+							uint32_t count = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+							cPos += 4;
+							for (uint32_t i = 0; i < count && cPos + 4 <= data.size(); ++i) {
+								uint32_t len = data[cPos] | (data[cPos + 1] << 8) | (data[cPos + 2] << 16) | (data[cPos + 3] << 24);
+								cPos += 4;
+								if (cPos + len > data.size()) break;
+								std::string entry(reinterpret_cast<char*>(&data[cPos]), len);
+								cPos += len;
+								size_t eq = entry.find('=');
+								if (eq != std::string::npos) {
+									addUniqueField(FromUtf8(entry.substr(0, eq).c_str()), FromUtf8(entry.substr(eq + 1).c_str()));
+								}
+							}
+						}
+					}
+				}
+			}
+			// D) M4A / MP4 Atoms
+			else if (IsM4aFile(audioPath)) {
+				const char* atoms[] = { "\xA9" "nam", "\xA9" "ART", "aART", "\xA9" "alb", "\xA9" "day", "\xA9" "gen", "\xA9" "wrt", "\xA9" "too", "\xA9" "cmt", "cprt" };
+				for (size_t a = 0; a < _countof(atoms); ++a) {
+					for (size_t i = 0; i + 24 < data.size(); ++i) {
+						if (memcmp(&data[i + 4], atoms[a], 4) == 0) {
+							uint32_t atomSz = (static_cast<uint32_t>(data[i]) << 24) | (static_cast<uint32_t>(data[i + 1]) << 16) |
+								(static_cast<uint32_t>(data[i + 2]) << 8) | static_cast<uint32_t>(data[i + 3]);
+							if (atomSz > 24 && i + atomSz <= data.size() && memcmp(&data[i + 12], "data", 4) == 0) {
+								std::string utf8(reinterpret_cast<char*>(&data[i + 24]), atomSz - 24);
+								CString atomKey;
+								atomKey.Format(L"%c%c%c%c", (unsigned char)atoms[a][0], atoms[a][1], atoms[a][2], atoms[a][3]);
+								addUniqueField(atomKey, FromUtf8(utf8.c_str()));
+								break;
+							}
+						}
+					}
+				}
+			}
+		}
+		inFile.close();
+	}
+
+	// 3. Alle Spalten aus der SQLite-Datenbank (Tracks) für diesen Song ergänzen (nur was noch fehlt!)
+	sqlite3* db = nullptr;
+	if (sqlite3_open(m_dbPathUtf8.c_str(), &db) == SQLITE_OK) {
+		sqlite3_stmt* stmt = nullptr;
+		if (sqlite3_prepare_v2(db, "SELECT * FROM Tracks WHERE FilePath = ? COLLATE NOCASE;", -1, &stmt, NULL) == SQLITE_OK) {
+			std::string uPath = ToUtf8(audioPath);
+			sqlite3_bind_text(stmt, 1, uPath.c_str(), -1, SQLITE_TRANSIENT);
+
+			if (sqlite3_step(stmt) == SQLITE_ROW) {
+				int colCount = sqlite3_column_count(stmt);
+				for (int c = 0; c < colCount; ++c) {
+					const char* colName = sqlite3_column_name(stmt, c);
+					const unsigned char* colText = sqlite3_column_text(stmt, c);
+					if (colName && colText) {
+						addUniqueField(FromUtf8(colName), FromUtf8(reinterpret_cast<const char*>(colText)));
+					}
+				}
+			}
+			sqlite3_finalize(stmt);
+		}
+		sqlite3_close(db);
+	}
+
+	// 4. Dateigröße ergänzen
+	std::error_code ec;
+	if (fs::exists(audioPath.GetString(), ec)) {
+		uintmax_t bytes = fs::file_size(audioPath.GetString(), ec);
+		CString sizeStr;
+		sizeStr.Format(L"%.2f MB (%llu Bytes)", bytes / (1024.0 * 1024.0), (unsigned long long)bytes);
+		addUniqueField(L"Dateigröße", sizeStr);
+	}
+	return result;
+}
+
+
+
+
+
+
+void CLyricsPlayerDlg::OnBnClickedBtnInfo() {
+	CString targetPath = m_currentMp3Path;
+	if (targetPath.IsEmpty()) {
+		HTREEITEM hSel = m_treeMusic.GetSelectedItem();
+		if (hSel != NULL) {
+			CString* pPath = reinterpret_cast<CString*>(m_treeMusic.GetItemData(hSel));
+			if (pPath != nullptr) targetPath = *pPath;
+		}
+	}
+	if (targetPath.IsEmpty()) {
+		AfxMessageBox(L"Bitte zuerst einen Titel auswählen.", MB_ICONINFORMATION);
+		return;
+	}
+	auto fields = CollectAllTrackInfoFields(targetPath);
+	if (fields.empty()) {
+		AfxMessageBox(L"Keine Informationen zu dieser Datei gefunden.", MB_ICONINFORMATION);
+		return;
+	}
+	CTrackInfoDlg infoDlg(fields);
+	infoDlg.ShowModalCentered(this);
+}
+
+

@@ -229,6 +229,7 @@
     <Image Include="res\download3.gif" />
     <Image Include="res\download4.gif" />
     <Image Include="res\download5.gif" />
+    <Image Include="res\info.bmp" />
     <Image Include="res\LyricsPlayer.ico" />
     <Image Include="res\note.bmp" />
     <Image Include="res\note.ico" />

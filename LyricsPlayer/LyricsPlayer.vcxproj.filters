@@ -137,5 +137,8 @@
     <Image Include="res\download5.gif">
       <Filter>Resource Files</Filter>
     </Image>
+    <Image Include="res\info.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
   </ItemGroup>
 </Project>

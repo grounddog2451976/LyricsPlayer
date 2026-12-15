@@ -159,6 +159,57 @@ protected:
 #include "WatermarkListBox.h"
 
 
+class CCoverPreviewDlg : public CWnd {
+public:
+	CCoverPreviewDlg(Gdiplus::Image* pImage);
+	virtual ~CCoverPreviewDlg();
+
+	void ShowModalCentered(CWnd* pParent);
+
+protected:
+	Gdiplus::Image* m_pImg;
+	bool m_bClosed;
+
+	afx_msg void OnPaint();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+	afx_msg void OnClose();
+	DECLARE_MESSAGE_MAP()
+
+};
+
+
+class CTrackInfoDlg : public CWnd {
+public:
+	CTrackInfoDlg(const std::vector<std::pair<CString, CString>>& fields);
+	virtual ~CTrackInfoDlg();
+
+	void ShowModalCentered(CWnd* pParent);
+
+protected:
+	std::vector<std::pair<CString, CString>> m_fields;
+	std::vector<CStatic*> m_labels;
+	std::vector<CEdit*> m_edits;
+	CButton m_btnClose;
+	CFont m_font;
+	int m_scrollPos;
+	int m_maxScroll;
+	bool m_bClosed;
+
+	void RepositionFields();
+
+	afx_msg void OnPaint();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+	afx_msg void OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
+	afx_msg void OnBnClickedClose();
+	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+	afx_msg void OnClose();
+	DECLARE_MESSAGE_MAP()
+};
+
+
 
 
 class CLyricsPlayerDlg : public CDialogEx {
@@ -231,15 +282,21 @@ protected:
 	afx_msg LRESULT OnNetActivity(WPARAM wParam, LPARAM lParam);
 	afx_msg void OnClose();
 	afx_msg void OnBnClickedOnlineSourceCheck();
-
+	afx_msg void OnBnClickedBtnInfo();
 	DECLARE_MESSAGE_MAP()
 
 public:
 	void CancelDatabaseLoad();
 	volatile bool m_bCancelThread;
 private:
+
+	CButton m_btnInfo;
+	CBitmap m_bmpInfo;
+	std::vector<std::pair<CString, CString>> CollectAllTrackInfoFields(const CString& audioPath);
+
 	bool m_isDbWriting;
 
+	bool HasClickableCover() const;
 
 	CButton m_chkItunes;
 	CButton m_chkMusicBrainz;
