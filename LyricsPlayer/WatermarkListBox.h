@@ -1,18 +1,33 @@
 #pragma once
 
+
 class CWatermarkListBox : public CListBox {
 public:
 	Gdiplus::Bitmap* m_pWatermarkBmp;
 	COLORREF m_bgColor;
 	COLORREF m_textColor;
+	CFont m_fontNormal;
 	CFont m_fontBold;
+	int m_itemHeight;
+	float m_watermarkAlpha;
 
+	CWatermarkListBox()
+		: m_pWatermarkBmp(nullptr), m_bgColor(RGB(245, 236, 206)),
+		m_textColor(RGB(0, 0, 0)), m_itemHeight(22), m_watermarkAlpha(0.05f) {}
 
-	CWatermarkListBox() : m_pWatermarkBmp(nullptr), m_bgColor(RGB(245, 236, 206)), m_textColor(RGB(0, 0, 0)) {}
 	~CWatermarkListBox() {
 		if (m_pWatermarkBmp != nullptr) {
 			delete m_pWatermarkBmp;
 			m_pWatermarkBmp = nullptr;
+		}
+	}
+
+	void SetWatermarkAlpha(float alpha) {
+		if (alpha < 0.0f) alpha = 0.0f;
+		if (alpha > 1.0f) alpha = 1.0f;
+		m_watermarkAlpha = alpha;
+		if (GetSafeHwnd() != NULL) {
+			Invalidate(FALSE);
 		}
 	}
 
@@ -43,6 +58,7 @@ public:
 #endif
 			DeleteObject(hDib);
 		}
+
 		if (!m_fontBold.GetSafeHandle() && GetSafeHwnd() != NULL) {
 			CFont* pBaseFont = GetFont();
 			if (pBaseFont != nullptr) {
@@ -56,10 +72,39 @@ public:
 		if (GetSafeHwnd() != NULL) {
 			Invalidate(TRUE);
 		}
-
 	}
 
+	void SetLyricsFont(const CString& fontName, int ptSize, bool isBold, bool isItalic) {
+		if (m_fontNormal.GetSafeHandle()) m_fontNormal.DeleteObject();
+		if (m_fontBold.GetSafeHandle())   m_fontBold.DeleteObject();
 
+		CDC* pDC = GetSafeHwnd() ? GetDC() : nullptr;
+		int logPixelsY = pDC ? pDC->GetDeviceCaps(LOGPIXELSY) : 96;
+		if (pDC) ReleaseDC(pDC);
+
+		int height = -MulDiv(ptSize, logPixelsY, 72);
+
+		LOGFONT lf = { 0 };
+		lf.lfHeight = height;
+		lf.lfWeight = isBold ? FW_BOLD : FW_NORMAL;
+		lf.lfItalic = isItalic ? TRUE : FALSE;
+		lf.lfCharSet = DEFAULT_CHARSET;
+		lf.lfQuality = CLEARTYPE_QUALITY;
+		wcsncpy_s(lf.lfFaceName, fontName, LF_FACESIZE - 1);
+
+		m_fontNormal.CreateFontIndirect(&lf);
+
+		// Aktive Zeile immer fett (bzw. extra fett, falls Bold bereits aktiviert ist)
+		lf.lfWeight = isBold ? FW_HEAVY : FW_BOLD;
+		m_fontBold.CreateFontIndirect(&lf);
+
+		// Zeilenhöhe dynamisch an die gewählte Punktgröße anpassen
+		m_itemHeight = (std::max)(20, static_cast<int>(ptSize * 1.85));
+		if (GetSafeHwnd() != NULL) {
+			SetItemHeight(0, m_itemHeight);
+			Invalidate(TRUE);
+		}
+	}
 
 	void DrawBackgroundWithWatermark(CDC& targetDC, const CRect& clientRect, const CRect& drawArea) {
 		targetDC.FillSolidRect(&drawArea, m_bgColor);
@@ -88,14 +133,15 @@ public:
 		Gdiplus::Graphics graphics(targetDC.GetSafeHdc());
 		graphics.SetClip(Gdiplus::Rect(drawArea.left, drawArea.top, drawArea.Width(), drawArea.Height()));
 
-		// Halbtransparente Matrix (Alpha = 0.22f -> 22 % Deckkraft)
+		// Halbtransparente Matrix mit dynamischem Slider-Transparenzwert
 		Gdiplus::ColorMatrix colorMatrix = {
 			1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 0.0f, 0.22f, 0.0f,
+			0.0f, 0.0f, 0.0f, m_watermarkAlpha, 0.0f,
 			0.0f, 0.0f, 0.0f, 0.0f, 1.0f
 		};
+
 		Gdiplus::ImageAttributes imgAttr;
 		imgAttr.SetColorMatrix(&colorMatrix, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
 
@@ -106,7 +152,7 @@ public:
 	}
 
 	virtual void MeasureItem(LPMEASUREITEMSTRUCT lpMIS) override {
-		lpMIS->itemHeight = 22;
+		lpMIS->itemHeight = m_itemHeight;
 	}
 
 	virtual void DrawItem(LPDRAWITEMSTRUCT lpDIS) override {
@@ -124,7 +170,9 @@ public:
 
 		// 2. Aktive Zeile mit blauer, fetter Schrift hervorheben
 		bool isSelected = (lpDIS->itemState & ODS_SELECTED) != 0;
-		CFont* pFontToUse = (isSelected && m_fontBold.GetSafeHandle()) ? &m_fontBold : GetFont();
+		CFont* pFontToUse = isSelected
+			? (m_fontBold.GetSafeHandle() ? &m_fontBold : GetFont())
+			: (m_fontNormal.GetSafeHandle() ? &m_fontNormal : GetFont());
 		CFont* pOldFont = pFontToUse ? dc.SelectObject(pFontToUse) : nullptr;
 
 		dc.SetTextColor(isSelected ? COLOR_TEXT_LYRIC_ACTIVE : m_textColor);
@@ -160,7 +208,6 @@ public:
 		dc.Detach();
 	}
 
-
 protected:
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC) {
 		CRect clientRect;
@@ -168,6 +215,7 @@ protected:
 		DrawBackgroundWithWatermark(*pDC, clientRect, clientRect);
 		return TRUE;
 	}
+
 	afx_msg void OnPaint() {
 		if (GetCount() == 0) {
 			CPaintDC dc(this);
@@ -179,7 +227,5 @@ protected:
 		Default();
 	}
 
-
 	DECLARE_MESSAGE_MAP()
 };
-

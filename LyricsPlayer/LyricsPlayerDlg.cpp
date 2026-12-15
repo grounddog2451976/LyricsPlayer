@@ -18,6 +18,8 @@
 #include <mfidl.h>
 #include <mferror.h>
 #include <mfreadwrite.h>
+#include <wincodec.h>
+#pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mf.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -39,6 +41,10 @@ END_MESSAGE_MAP()
 
 CLyricsPlayerDlg::CLyricsPlayerDlg(CWnd* pParent /*=NULL*/)
 	: CDialogEx(IDD_LYRICSPLAYER_DIALOG, pParent),
+	m_isDbWriting(false),
+	m_watermarkAlpha(0.05f),
+	m_bRepeatOnceUsed(false),
+	m_lyricsFontName(L"Segoe UI"), m_lyricsFontSize(11), m_bLyricsBold(false), m_bLyricsItalic(false),
 	m_pSpinnerGif(nullptr), m_hSpinnerMem(NULL), m_spinnerFrameCount(0), m_spinnerCurrentFrame(0), m_activeDownloadCount(0),
 	m_bManualLrcEdit(false),
 	m_marqueeOffsetX(0),
@@ -93,6 +99,13 @@ void CLyricsPlayerDlg::DoDataExchange(CDataExchange* pDX) {
 	DDX_Control(pDX, IDC_BTN_SAVE_LRC, m_btnSaveLrc);
 	DDX_Control(pDX, IDC_BTN_CLEAR_TIMESTAMPS, m_btnClearTimestamps);
 	DDX_Control(pDX, IDC_STATIC_SPINNER, m_picSpinner);
+	DDX_Control(pDX, IDC_COMBO_LYRICS_FONT, m_cmbLyricsFont);
+	DDX_Control(pDX, IDC_COMBO_LYRICS_SIZE, m_cmbLyricsSize);
+	DDX_Control(pDX, IDC_CHK_LYRICS_BOLD, m_chkLyricsBold);
+	DDX_Control(pDX, IDC_CHK_LYRICS_ITALIC, m_chkLyricsItalic);
+	DDX_Control(pDX, IDC_COMBO_PLAYMODE, m_cmbPlayMode);
+	DDX_Control(pDX, IDC_SLIDER_WATERMARK_ALPHA, m_sliderWatermarkAlpha);
+
 }
 
 BEGIN_MESSAGE_MAP(CLyricsPlayerDlg, CDialogEx)
@@ -134,7 +147,19 @@ BEGIN_MESSAGE_MAP(CLyricsPlayerDlg, CDialogEx)
 	ON_BN_CLICKED(IDC_BTN_CLEAR_TIMESTAMPS, &CLyricsPlayerDlg::OnBnClickedBtnClearTimestamps)
 	ON_MESSAGE(WM_USER_COVER_LOADED, &CLyricsPlayerDlg::OnCoverLoaded)
 	ON_MESSAGE(WM_USER_LYRICS_LOADED, &CLyricsPlayerDlg::OnLyricsLoaded)
+	ON_CBN_SELCHANGE(IDC_COMBO_LYRICS_FONT, &CLyricsPlayerDlg::OnCbnSelchangeComboLyricsFont)
+	ON_CBN_SELCHANGE(IDC_COMBO_LYRICS_SIZE, &CLyricsPlayerDlg::OnCbnSelchangeComboLyricsSize)
+	ON_BN_CLICKED(IDC_CHK_LYRICS_BOLD, &CLyricsPlayerDlg::OnBnClickedChkLyricsBold)
+	ON_BN_CLICKED(IDC_CHK_LYRICS_ITALIC, &CLyricsPlayerDlg::OnBnClickedChkLyricsItalic)
 	ON_WM_ERASEBKGND()
+	ON_CBN_SELCHANGE(IDC_COMBO_PLAYMODE, &CLyricsPlayerDlg::OnCbnSelchangeComboPlayMode)
+	ON_BN_CLICKED(IDC_BTN_OPEN_DB, &CLyricsPlayerDlg::OnBnClickedBtnOpenDb)
+	ON_MESSAGE(WM_USER_NET_ACTIVITY, &CLyricsPlayerDlg::OnNetActivity)
+	ON_WM_CLOSE()
+	ON_BN_CLICKED(IDC_CHECK_ITUNES, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
+	ON_BN_CLICKED(IDC_CHECK_MUSICBRAINZ, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
+	ON_BN_CLICKED(IDC_CHECK_DEEZER, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
+	ON_BN_CLICKED(IDC_CHECK_LRCGET, &CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck)
 
 END_MESSAGE_MAP()
 
@@ -174,7 +199,6 @@ CString CLyricsPlayerDlg::FromUtf8(const char* utf8Str) {
 
 
 
-
 BOOL CLyricsPlayerDlg::OnInitDialog() {
 	CDialogEx::OnInitDialog();
 
@@ -182,16 +206,17 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 	SetIcon(hAppIcon, TRUE);
 	SetIcon(hAppIcon, FALSE);
 
-	// 0. GDI+ initialisieren (zwingend erforderlich für Dodekaeder & Cover-Zeichnung!)
+	// 0. GDI+ initialisieren (zwingend erforderlich für Dodekaeder, Cover & Spinner-GIF)
 	Gdiplus::GdiplusStartupInput gdiplusStartupInput;
 	Gdiplus::GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, NULL);
 
-	if (m_picSpinner.GetSafeHwnd()) m_picSpinner.ShowWindow(SW_HIDE);
+	if (m_picSpinner.GetSafeHwnd()) {
+		m_picSpinner.ModifyStyle(0, SS_NOTIFY);
+		m_picSpinner.ShowWindow(SW_SHOW);
+	}
 	LoadAnimatedSpinnerGif(IDR_GIF_LOADING);
 
-
 	m_listLyrics.SetWatermark(IDB_BMP_BUCH, COLOR_PARCHMENT, COLOR_TEXT_TIME);
-
 
 	// 1. Globale Farb-Pinsel & Standard-Bitmap erstellen
 	m_blackBrush.CreateSolidBrush(COLOR_BG_MAIN);
@@ -207,15 +232,16 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 	if (GetDlgItem(IDC_GROUP_VOLUME))  SetWindowTheme(GetDlgItem(IDC_GROUP_VOLUME)->GetSafeHwnd(), L"", L"");
 
 	// Windows-Theme für Radio-Buttons & Checkboxen deaktivieren, damit OnCtlColor greift
-	if (GetDlgItem(IDC_CHECK_ITUNES)) SetWindowTheme(GetDlgItem(IDC_CHECK_ITUNES)->GetSafeHwnd(), L"", L"");
+	if (GetDlgItem(IDC_CHECK_ITUNES))      SetWindowTheme(GetDlgItem(IDC_CHECK_ITUNES)->GetSafeHwnd(), L"", L"");
 	if (GetDlgItem(IDC_CHECK_MUSICBRAINZ)) SetWindowTheme(GetDlgItem(IDC_CHECK_MUSICBRAINZ)->GetSafeHwnd(), L"", L"");
-	if (GetDlgItem(IDC_CHECK_DEEZER)) SetWindowTheme(GetDlgItem(IDC_CHECK_DEEZER)->GetSafeHwnd(), L"", L"");
-	if (GetDlgItem(IDC_CHECK_LRCGET)) SetWindowTheme(GetDlgItem(IDC_CHECK_LRCGET)->GetSafeHwnd(), L"", L"");
-
+	if (GetDlgItem(IDC_CHECK_DEEZER))      SetWindowTheme(GetDlgItem(IDC_CHECK_DEEZER)->GetSafeHwnd(), L"", L"");
+	if (GetDlgItem(IDC_CHECK_LRCGET))      SetWindowTheme(GetDlgItem(IDC_CHECK_LRCGET)->GetSafeHwnd(), L"", L"");
+	if (GetDlgItem(IDC_CHK_LYRICS_BOLD))   SetWindowTheme(GetDlgItem(IDC_CHK_LYRICS_BOLD)->GetSafeHwnd(), L"", L"");
+	if (GetDlgItem(IDC_CHK_LYRICS_ITALIC)) SetWindowTheme(GetDlgItem(IDC_CHK_LYRICS_ITALIC)->GetSafeHwnd(), L"", L"");
 
 	// 3. TreeView-Farben & ImageList initialisieren
 	SetWindowTheme(m_treeMusic.GetSafeHwnd(), L"", L"");
-	m_treeMusic.SetBkColor(COLOR_PARCHMENT);	//COLOR_PARCHMENT
+	m_treeMusic.SetBkColor(COLOR_PARCHMENT);
 	m_treeMusic.SetTextColor(COLOR_TEXT_TIME);
 
 	m_imageList.Create(32, 32, ILC_COLOR32 | ILC_MASK, 4, 32);
@@ -240,8 +266,16 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 	}
 	UpdateLrcEditorButtonStates();
 
-
 	// 5. Slider-Bereiche & Anfangswerte setzen
+	if (m_cmbPlayMode.GetSafeHwnd()) {
+		m_cmbPlayMode.ResetContent();
+		m_cmbPlayMode.AddString(L"Normal");     // Index 0 (Default)
+		m_cmbPlayMode.AddString(L"Repeat");     // Index 1
+		m_cmbPlayMode.AddString(L"Repeat 1x");  // Index 2
+		m_cmbPlayMode.AddString(L"Shuffle");    // Index 3
+		m_cmbPlayMode.SetCurSel(0);
+	}
+
 	m_sliderPos.SetRange(0, 1000);
 	m_sliderPos.SetPos(0);
 
@@ -250,23 +284,22 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 	m_editTime.SetWindowText(L"00:00 / 00:00");
 	m_editSearch.SetCueBanner(L"Suche nach Interpret, Album oder Titel...", TRUE);
 
+	// 6. Datenbankpfad bestimmen, Datenbank & Einstellungen laden
+	// 6. Zuletzt geöffnete Datenbank bestimmen, Datenbank & Einstellungen laden
+	//wchar_t exePath[MAX_PATH] = { 0 };
+	//GetModuleFileName(NULL, exePath, MAX_PATH);
+	//fs::path dbPath = fs::path(exePath).parent_path() / L"MusicLibrary.db";
+	//m_dbPathUtf8 = ToUtf8(dbPath.c_str());
+	CString activeDbPath = LoadLastDatabasePath();
+	m_dbPathUtf8 = ToUtf8(activeDbPath);
 
-	// 6. Datenbankpfad bestimmen, Datenbank & Einstellungen laden (inkl. Prozent-Anzeige!)
-	wchar_t exePath[MAX_PATH] = { 0 };
-	GetModuleFileName(NULL, exePath, MAX_PATH);
-	fs::path dbPath = fs::path(exePath).parent_path() / L"MusicLibrary.db";
-	m_dbPathUtf8 = ToUtf8(dbPath.c_str());
 
 	InitDatabase();
 	LoadSettings();
+	LoadIniAppearanceSettings();
+	PopulateLyricsFontControls();
 	ApplyVolume();
 	UpdateLibraryStats();
-
-/*	Gdiplus::GdiplusStartupInput gdiplusStartupInput;
-	Gdiplus::GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, NULL);
-	// ...
-	m_listLyrics.SetWatermark(IDB_BMP_BUCH, COLOR_PARCHMENT, COLOR_TEXT_TIME);
-	*/
 
 	// 7. Platzhalter-Controls für Wellenform, Dodekaeder & Marquee ausblenden + Marquee-Font erstellen
 	if (m_picWaveform.GetSafeHwnd()) m_picWaveform.ShowWindow(SW_HIDE);
@@ -313,17 +346,26 @@ BOOL CLyricsPlayerDlg::OnInitDialog() {
 		if (CWnd* pBtnClear = GetDlgItem(IDC_BTN_CLEAR_DB)) {
 			m_toolTip.AddTool(pBtnClear, L"Datenbank löschen.");
 		}
-
 		if (CWnd* pBtnTimestamp = GetDlgItem(IDC_BTN_SET_TIMESTAMP)) {
 			m_toolTip.AddTool(pBtnTimestamp, L"Setzt einen Zeitstempel. (Man kann auch die Leertaste drücken).");
 		}
 		if (CWnd* pBtnClear = GetDlgItem(IDC_BTN_CLEAR_TIMESTAMPS)) {
 			m_toolTip.AddTool(pBtnClear, L"Löscht alle Zeitstempel.");
 		}
-		if (CWnd* pBtnClear = GetDlgItem(IDC_BTN_SAVE_LRC)) {
-			m_toolTip.AddTool(pBtnClear, L"Speichert die Lyrics in eine .lrc Datei.");
+		if (CWnd* pBtnSaveLrc = GetDlgItem(IDC_BTN_SAVE_LRC)) {
+			m_toolTip.AddTool(pBtnSaveLrc, L"Speichert die Lyrics in eine .lrc Datei.");
 		}
-
+		if (m_picSpinner.GetSafeHwnd()) {
+			m_toolTip.AddTool(&m_picSpinner, L"Kein Online download");
+		}
+		const wchar_t* szFontTip = L"Font für die Lyrics einstellen.";
+		if (m_cmbLyricsFont.GetSafeHwnd())   m_toolTip.AddTool(&m_cmbLyricsFont, szFontTip);
+		if (m_cmbLyricsSize.GetSafeHwnd())   m_toolTip.AddTool(&m_cmbLyricsSize, szFontTip);
+		if (m_chkLyricsBold.GetSafeHwnd())   m_toolTip.AddTool(&m_chkLyricsBold, szFontTip);
+		if (m_chkLyricsItalic.GetSafeHwnd()) m_toolTip.AddTool(&m_chkLyricsItalic, szFontTip);
+		if (m_cmbPlayMode.GetSafeHwnd()) m_toolTip.AddTool(&m_cmbPlayMode, L"Wiedergabemodus (Normal, Repeat, Repeat 1x, Shuffle)");
+		if (CWnd* pBtnOpenDb = GetDlgItem(IDC_BTN_OPEN_DB)) m_toolTip.AddTool(pBtnOpenDb, L"Bestehende Datenbank öffnen oder neue .db-Datei anlegen.");
+		m_toolTip.AddTool(&m_sliderWatermarkAlpha, L"Transparenz des Hintergrundbildes einstellen.");
 
 		m_toolTip.Activate(TRUE);
 	}
@@ -357,7 +399,6 @@ void CLyricsPlayerDlg::InitDatabase() {
 		sqlite3_close(db);
 	}
 }
-
 
 void CLyricsPlayerDlg::OnBnClickedBtnScan() {
 	if (m_pWorkerThread != nullptr) return;
@@ -429,14 +470,19 @@ void CLyricsPlayerDlg::OnBnClickedBtnScan() {
 	if (GetDlgItem(IDC_BTN_SCAN))       GetDlgItem(IDC_BTN_SCAN)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_UPDATE_LIB)) GetDlgItem(IDC_BTN_UPDATE_LIB)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_CLEAR_DB))   GetDlgItem(IDC_BTN_CLEAR_DB)->EnableWindow(FALSE);
+	if (GetDlgItem(IDC_BTN_OPEN_DB))    GetDlgItem(IDC_BTN_OPEN_DB)->EnableWindow(FALSE);
 
 	m_isScanning = true;
+	m_isDbWriting = false;
+
 	BeginWaitCursor();
 
-	// Popup-Dialog anzeigen
+	// Popup-Dialog anzeigen (Abbrechen-Button beim Scannen ausgeblendet)
 	if (m_pScanDlg == nullptr) {
 		m_pScanDlg = new CScanProgressDlg(this);
 		m_pScanDlg->Create(IDD_SCAN_DIALOG, this);
+		m_pScanDlg->SetAllowClose(false); // Während Suche & DB-Schreiben nicht schließbar!
+		m_pScanDlg->ShowCancelButton(false);
 		m_pScanDlg->SetStatusText(L"Suche MP3/Flac/Ogg/m4a-Dateien...");
 		m_pScanDlg->SetTotalFiles(100);
 		m_pScanDlg->CenterWindow(this);
@@ -444,9 +490,11 @@ void CLyricsPlayerDlg::OnBnClickedBtnScan() {
 		m_pScanDlg->UpdateWindow();
 	}
 
+
 	CString* pSelectedFolder = new CString(selectedPath);
 	auto* pParams = new std::pair<CLyricsPlayerDlg*, CString*>(this, pSelectedFolder);
 	m_bCancelThread = false;
+	m_isDbWriting = true;
 	m_pWorkerThread = AfxBeginThread(ScanAndLoadThreadProc, pParams);
 }
 
@@ -577,6 +625,7 @@ void CLyricsPlayerDlg::LoadTreeFromDatabase() {
 	if (GetDlgItem(IDC_BTN_SCAN))       GetDlgItem(IDC_BTN_SCAN)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_UPDATE_LIB)) GetDlgItem(IDC_BTN_UPDATE_LIB)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_CLEAR_DB))   GetDlgItem(IDC_BTN_CLEAR_DB)->EnableWindow(FALSE);
+	if (GetDlgItem(IDC_BTN_OPEN_DB)) GetDlgItem(IDC_BTN_OPEN_DB)->EnableWindow(FALSE);
 
 
 	// Scan-Button sperren, solange aus der DB geladen wird
@@ -1335,7 +1384,6 @@ void CLyricsPlayerDlg::ClearId3Edits() {
 }
 
 
-
 void CLyricsPlayerDlg::OnTvnSelchangedTreeMusic(NMHDR *pNMHDR, LRESULT *pResult) {
 	LPNMTREEVIEW pNMTreeView = reinterpret_cast<LPNMTREEVIEW>(pNMHDR);
 	*pResult = 0;
@@ -1349,9 +1397,16 @@ void CLyricsPlayerDlg::OnTvnSelchangedTreeMusic(NMHDR *pNMHDR, LRESULT *pResult)
 
 	// --- FALL 1: Ein ALBUM- oder INTERPRETEN-Knoten wurde angeklickt (kein Track-Pfad) ---
 	if (pTrackPath == nullptr || pTrackPath->IsEmpty()) {
+		// Wiedergabe stoppen, ID3-Felder & Lyrics leeren
+		OnBnClickedBtnStop();
+		ClearId3Edits();
+		m_lyrics.clear();
+		m_listLyrics.ResetContent();
+		m_listLyrics.Invalidate(FALSE);
+		UpdateLrcEditorButtonStates();
+
 		// Verzögert aufklappen, damit die Scrollbar-Verschiebung den laufenden Mausklick nicht ablenkt
 		m_treeMusic.PostMessage(TVM_EXPAND, TVE_EXPAND, reinterpret_cast<LPARAM>(hSelected));
-		ClearId3Edits();
 
 		// Wenn ein Album-Knoten angeklickt wurde -> nur Album-Cover anzeigen (Edits bleiben leer)
 		HTREEITEM hParent = m_treeMusic.GetParentItem(hSelected);
@@ -1402,14 +1457,15 @@ void CLyricsPlayerDlg::OnTvnSelchangedTreeMusic(NMHDR *pNMHDR, LRESULT *pResult)
 
 	if (m_lyrics.empty()) {
 		m_listLyrics.AddString(L"Keine Lyrics gefunden");
-		m_listLyrics.Invalidate(TRUE);
+		m_listLyrics.Invalidate(FALSE);
 	}
 
 	// 4. Wiedergabe starten & LRC-Editor-Buttons aktivieren
+	m_bRepeatOnceUsed = false;
+
 	PlayMp3(audioPath);
 	UpdateLrcEditorButtonStates();
 }
-
 
 
 void CLyricsPlayerDlg::LoadLrcFile(const CString& lrcFilePath) {
@@ -1558,11 +1614,21 @@ void CLyricsPlayerDlg::LoadLrcFile(const CString& lrcFilePath) {
 }
 
 
-
 void CLyricsPlayerDlg::OnTimer(UINT_PTR nIDEvent) {
 	if (nIDEvent == 5) {
-		if (m_activeDownloadCount > 0 && m_spinnerFrames.size() > 1) {
-			m_spinnerCurrentFrame = (m_spinnerCurrentFrame + 1) % m_spinnerFrames.size();
+		bool keepSpinning = (m_activeDownloadCount > 0) || (GetTickCount64() < m_spinnerMinEndTime);
+		if (keepSpinning) {
+			m_spinnerCurrentFrame = (m_spinnerCurrentFrame + 1) % 12;
+			if (m_picSpinner.GetSafeHwnd()) {
+				CRect rc;
+				m_picSpinner.GetWindowRect(&rc);
+				ScreenToClient(&rc);
+				CClientDC dc(this);
+				DrawSpinnerFrame(dc, rc);
+			}
+		}
+		else {
+			KillTimer(5); // Kein Reset von m_spinnerCurrentFrame
 			if (m_picSpinner.GetSafeHwnd()) {
 				CRect rc;
 				m_picSpinner.GetWindowRect(&rc);
@@ -1573,6 +1639,7 @@ void CLyricsPlayerDlg::OnTimer(UINT_PTR nIDEvent) {
 		}
 		return;
 	}
+
 
 	if (nIDEvent == 4) {
 		m_marqueeOffsetX -= 2; // Geschwindigkeit: 2 Pixel pro Tick nach links
@@ -1637,13 +1704,59 @@ void CLyricsPlayerDlg::OnTimer(UINT_PTR nIDEvent) {
 		if (finished && !m_isPaused) {
 			KillTimer(1);
 
-			// Automatisch zum nächsten Titel im selben Album wechseln
-			if (m_hPlayingItem != NULL) {
-				HTREEITEM hNextTrack = m_treeMusic.GetNextSiblingItem(m_hPlayingItem);
-				if (hNextTrack != NULL) {
-					m_treeMusic.EnsureVisible(hNextTrack);
-					m_treeMusic.SelectItem(hNextTrack);
+			CString modeStr = L"Normal";
+			int modeIdx = m_cmbPlayMode.GetSafeHwnd() ? m_cmbPlayMode.GetCurSel() : CB_ERR;
+			if (modeIdx != CB_ERR) {
+				m_cmbPlayMode.GetLBText(modeIdx, modeStr);
+			}
+
+			// 1. "Repeat": Aktuelles Lied immer wieder von vorne abspielen
+			if (modeStr.CompareNoCase(L"Repeat") == 0) {
+				if (!m_currentMp3Path.IsEmpty()) {
+					PlayMp3(m_currentMp3Path);
 					return;
+				}
+			}
+			// 2. "Repeat 1x": Aktuelles Lied einmal wiederholen, danach im Album fortfahren / stoppen
+			else if (modeStr.CompareNoCase(L"Repeat 1x") == 0) {
+				if (!m_bRepeatOnceUsed && !m_currentMp3Path.IsEmpty()) {
+					m_bRepeatOnceUsed = true;
+					PlayMp3(m_currentMp3Path);
+					return;
+				}
+				m_bRepeatOnceUsed = false;
+				if (m_hPlayingItem != NULL) {
+					HTREEITEM hNextTrack = m_treeMusic.GetNextSiblingItem(m_hPlayingItem);
+					if (hNextTrack != NULL) {
+						m_treeMusic.EnsureVisible(hNextTrack);
+						m_treeMusic.SelectItem(hNextTrack);
+						return;
+					}
+				}
+			}
+			// 3. "Shuffle": Zufälligen Song aus der ganzen Bibliothek abspielen + TreeView-Selection mitführen
+			else if (modeStr.CompareNoCase(L"Shuffle") == 0) {
+				HTREEITEM hRandTrack = GetRandomTrackItemFromTree();
+				if (hRandTrack != NULL) {
+					HTREEITEM hAlb = m_treeMusic.GetParentItem(hRandTrack);
+					HTREEITEM hArt = (hAlb != NULL) ? m_treeMusic.GetParentItem(hAlb) : NULL;
+					if (hArt != NULL) m_treeMusic.Expand(hArt, TVE_EXPAND);
+					if (hAlb != NULL) m_treeMusic.Expand(hAlb, TVE_EXPAND);
+
+					m_treeMusic.EnsureVisible(hRandTrack);
+					m_treeMusic.SelectItem(hRandTrack);
+					return;
+				}
+			}
+			// 4. "Normal" (Default): Nächstes Lied im aktuellen Album spielen, am Albumende stoppen
+			else {
+				if (m_hPlayingItem != NULL) {
+					HTREEITEM hNextTrack = m_treeMusic.GetNextSiblingItem(m_hPlayingItem);
+					if (hNextTrack != NULL) {
+						m_treeMusic.EnsureVisible(hNextTrack);
+						m_treeMusic.SelectItem(hNextTrack);
+						return;
+					}
 				}
 			}
 
@@ -1712,7 +1825,6 @@ void CLyricsPlayerDlg::OnTimer(UINT_PTR nIDEvent) {
 
 	CDialogEx::OnTimer(nIDEvent);
 }
-
 
 
 
@@ -1943,7 +2055,6 @@ void CLyricsPlayerDlg::LoadMp3Tags(const CString& mp3Path) {
 
 
 
-
 void CLyricsPlayerDlg::UpdateLayout() {
 	if (!m_treeMusic.GetSafeHwnd() || !m_listLyrics.GetSafeHwnd()) return;
 
@@ -1986,7 +2097,7 @@ void CLyricsPlayerDlg::UpdateLayout() {
 	// 2. Vertikale Splitter-Leiste
 	m_splitterRect.SetRect(m_splitterX, margin, m_splitterX + splitterWidth, clientRect.Height() - margin);
 
-	// 3. Rechte Seite: Controls, Wellenform, Lyrics-ListBox & untere LRC-Buttons + Spinner
+	// 3. Rechte Seite: Controls, Wellenform, Lyrics-ListBox & untere LRC-Buttons + Font-Controls + Spinner
 	int rightStartX = m_splitterX + splitterWidth + gap;
 
 	int lrcBtnH = 26;
@@ -2009,17 +2120,23 @@ void CLyricsPlayerDlg::UpdateLayout() {
 
 			if (id == IDC_LIST_LYRICS) {
 				newW = clientRect.Width() - newX - margin;
-				newH = lrcBtnY - rc.top - 6; // Endet sauber 6 px oberhalb der 3 LRC-Buttons
+				newH = lrcBtnY - rc.top - 6; // Endet sauber 6 px oberhalb der unteren Leiste
 				if (newW < 100) newW = 100;
 				if (newH < 80)  newH = 80;
 			}
-			else if (id == IDC_STATIC_WAVEFORM) {
+			else if (id == IDC_STATIC_WAVEFORM || id == IDC_STATIC_MARQUEE) {
 				newW = clientRect.Width() - newX - margin;
 				if (newW < 100) newW = 100;
 			}
 			else if (id == IDC_BTN_SET_TIMESTAMP || id == IDC_BTN_SAVE_LRC || id == IDC_BTN_CLEAR_TIMESTAMPS) {
 				newY = lrcBtnY;
 			}
+			else if (id == IDC_COMBO_LYRICS_FONT || id == IDC_COMBO_LYRICS_SIZE ||
+				id == IDC_CHK_LYRICS_BOLD || id == IDC_CHK_LYRICS_ITALIC ||
+				id == IDC_COMBO_PLAYMODE || id == IDC_SLIDER_WATERMARK_ALPHA) {
+				newY = lrcBtnY + (lrcBtnH - newH) / 2;
+			}
+
 			else if (id == IDC_STATIC_SPINNER) {
 				newW = 24;
 				newH = 24;
@@ -2111,8 +2228,6 @@ void CLyricsPlayerDlg::DrawSplitterTrackLine(int x) {
 }
 
 
-
-
 void CLyricsPlayerDlg::LoadSettings() {
 	m_sliderVol.SetPos(m_volume);
 
@@ -2124,31 +2239,24 @@ void CLyricsPlayerDlg::LoadSettings() {
 	if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
 		while (sqlite3_step(stmt) == SQLITE_ROW) {
 			const char* key = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+			if (!key) continue;
+
 			int val = sqlite3_column_int(stmt, 1);
-			if (key && strcmp(key, "SplitterX") == 0 && val >= 190) {
+			if (strcmp(key, "SplitterX") == 0 && val >= 190) {
 				m_splitterX = val;
 			}
-			else if (key && strcmp(key, "Volume") == 0 && val >= 0 && val <= 1000) {
+			else if (strcmp(key, "Volume") == 0 && val >= 0 && val <= 1000) {
 				m_volume = val;
 			}
-			else if (key && strcmp(key, "UseItunes") == 0) {
-				m_chkItunes.SetCheck(val ? BST_CHECKED : BST_UNCHECKED);
-			}
-			else if (key && strcmp(key, "UseMusicBrainz") == 0) {
-				m_chkMusicBrainz.SetCheck(val ? BST_CHECKED : BST_UNCHECKED);
-			}
-			else if (key && strcmp(key, "UseDeezer") == 0) {
-				m_chkDeezer.SetCheck(val ? BST_CHECKED : BST_UNCHECKED);
-			}
-			else if (key && strcmp(key, "UseLrcGet") == 0) {
-				m_chkLrcGet.SetCheck(val ? BST_CHECKED : BST_UNCHECKED);
-			}
-
 		}
 		sqlite3_finalize(stmt);
 	}
 	sqlite3_close(db);
 }
+
+
+
+
 
 void CLyricsPlayerDlg::SaveSettings() {
 	sqlite3* db = nullptr;
@@ -2237,8 +2345,19 @@ void CLyricsPlayerDlg::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar
 			m_isDraggingPos = false;
 		}
 	}
+	else if (pScrollBar != nullptr && pScrollBar->GetDlgCtrlID() == IDC_SLIDER_WATERMARK_ALPHA) {
+		int pos = m_sliderWatermarkAlpha.GetPos(); // 0 .. 255
+		m_watermarkAlpha = static_cast<float>(pos) / 255.0f;
+		m_listLyrics.SetWatermarkAlpha(m_watermarkAlpha); // Sofort sichtbar
+
+		if (nSBCode == TB_ENDTRACK || nSBCode == SB_ENDSCROLL) {
+			SaveIniAppearanceSettings(); // Wert in LyricsPlayer.ini speichern
+		}
+	}
+
 	CDialogEx::OnHScroll(nSBCode, nPos, pScrollBar);
 }
+
 
 
 
@@ -2297,7 +2416,6 @@ void CLyricsPlayerDlg::PrepareTreeForLiveLoad() {
 
 
 
-
 UINT AFX_CDECL CLyricsPlayerDlg::ScanAndLoadThreadProc(LPVOID pParam) {
 	auto* pParams = reinterpret_cast<std::pair<CLyricsPlayerDlg*, CString*>*>(pParam);
 	CLyricsPlayerDlg* pDlg = pParams->first;
@@ -2347,8 +2465,8 @@ UINT AFX_CDECL CLyricsPlayerDlg::ScanAndLoadThreadProc(LPVOID pParam) {
 		if (sqlite3_prepare_v2(db, insertSql, -1, &stmt, NULL) == SQLITE_OK) {
 			int total = static_cast<int>(foundFiles.size());
 
-			// ProgressBar explizit auf 0 zurücksetzen und Gesamtanzahl übergeben
-			pDlg->PostMessage(WM_USER_SCAN_PROGRESS, 0, static_cast<LPARAM>(total));
+			// Negatives total signalisiert OnScanProgress: Nur Dateien in DB schreiben
+			pDlg->PostMessage(WM_USER_SCAN_PROGRESS, 0, static_cast<LPARAM>(-total));
 
 			for (int i = 0; i < total; ++i) {
 				if (pDlg->m_bCancelThread) break;
@@ -2405,9 +2523,6 @@ UINT AFX_CDECL CLyricsPlayerDlg::ScanAndLoadThreadProc(LPVOID pParam) {
 	// 3. Direkt im Anschluss aus der DB ins TreeView laden
 	return LoadOnlyThreadProc(pDlg);
 }
-
-
-
 
 
 UINT AFX_CDECL CLyricsPlayerDlg::LoadOnlyThreadProc(LPVOID pParam) {
@@ -2519,11 +2634,14 @@ LRESULT CLyricsPlayerDlg::OnScanInit(WPARAM wParam, LPARAM lParam) {
 	if (m_pScanDlg == nullptr) {
 		m_pScanDlg = new CScanProgressDlg(this);
 		m_pScanDlg->Create(IDD_SCAN_DIALOG, this);
-		m_pScanDlg->SetStatusText(L"Musikdatenbank wird eingelesen...");
+		m_pScanDlg->SetAllowClose(true);  // Ab jetzt (beim Einlesen ins TreeView) wieder schließbar!
+		m_pScanDlg->SetStatusText(L"Musikdatenbank wird eingelesen... (Sie können dieses Fenster schließen)");
 		m_pScanDlg->CenterWindow(this);
 		m_pScanDlg->ShowWindow(SW_SHOWNOACTIVATE); // Zeigt das Popup, ohne dem Hauptfenster den Fokus zu nehmen!
 	}
 	m_pScanDlg->SetTotalFiles(total);
+	m_pScanDlg->ShowCancelButton(!m_isDbWriting);
+
 	return 0;
 }
 
@@ -2732,13 +2850,16 @@ LRESULT CLyricsPlayerDlg::OnScanFinished(WPARAM wParam, LPARAM lParam) {
 	}
 
 	m_isScanning = false;
+	m_isDbWriting = false;
+
+
 	EnableWindow(TRUE);
 	EndWaitCursor();
 
 	if (GetDlgItem(IDC_BTN_SCAN))       GetDlgItem(IDC_BTN_SCAN)->EnableWindow(TRUE);
 	if (GetDlgItem(IDC_BTN_UPDATE_LIB)) GetDlgItem(IDC_BTN_UPDATE_LIB)->EnableWindow(TRUE);
 	if (GetDlgItem(IDC_BTN_CLEAR_DB))	GetDlgItem(IDC_BTN_CLEAR_DB)->EnableWindow(TRUE);
-
+	if (GetDlgItem(IDC_BTN_OPEN_DB))    GetDlgItem(IDC_BTN_OPEN_DB)->EnableWindow(TRUE);
 
 	UpdateLibraryStats();
 
@@ -2825,7 +2946,6 @@ HBITMAP CLyricsPlayerDlg::CreateScaledCoverBitmap(const CString& audioFilePath) 
 
 
 
-
 LRESULT CLyricsPlayerDlg::OnScanProgress(WPARAM wParam, LPARAM lParam) {
 	int current = static_cast<int>(wParam);
 	int total = static_cast<int>(lParam);
@@ -2838,19 +2958,27 @@ LRESULT CLyricsPlayerDlg::OnScanProgress(WPARAM wParam, LPARAM lParam) {
 			m_pScanDlg->SetStatusText(txt);
 		}
 		else {
-			// Phase 2: Gefundene MP3s werden in die Datenbank geschrieben
+			bool isSimpleDbWrite = (total < 0);
+			int realTotal = isSimpleDbWrite ? -total : total;
+
+			m_pScanDlg->ShowCancelButton(isSimpleDbWrite);
+
 			if (current == 0) {
-				m_pScanDlg->SetStatusText(L"Aktualisiere Lyrics und Cover und die DB...");
-				m_pScanDlg->SetTotalFiles(total); // Setzt Range auf 0..total und Pos auf 0 zurück
+				if (isSimpleDbWrite) {
+					m_pScanDlg->SetStatusText(L"Schreibe Dateien in die Datenbank...");
+				}
+				else {	
+					m_pScanDlg->SetStatusText(L"Aktualisiere Lyrics und Cover und die DB...");
+				}
+				m_pScanDlg->SetTotalFiles(realTotal);
 			}
 			else {
-				m_pScanDlg->UpdateProgress(current, total);
+				m_pScanDlg->UpdateProgress(current, realTotal);
 			}
 		}
 	}
 	return 0;
 }
-
 
 
 
@@ -3343,13 +3471,13 @@ bool CLyricsPlayerDlg::TryDownloadFromDeezer(const CString& artist, const CStrin
 }
 
 
-
 // Hauptfunktion mit definierter Reihenfolge: 1. iTunes -> 2. MusicBrainz -> 3. Deezer
 bool CLyricsPlayerDlg::DownloadCoverArt(const CString& albumFolderPath, const CString& artist, const CString& album,
 	bool useItunes, bool useMusicBrainz, bool useDeezer, bool embedInFiles) {
 	if (artist.IsEmpty() || album.IsEmpty()) return false;
 
 	CString targetJpgPath = albumFolderPath + L"\\cover.jpg";
+	CString folderJpgPath = albumFolderPath + L"\\Folder.jpg";
 	bool success = false;
 
 	if (useItunes && TryDownloadFromItunes(artist, album, targetJpgPath)) {
@@ -3362,12 +3490,18 @@ bool CLyricsPlayerDlg::DownloadCoverArt(const CString& albumFolderPath, const CS
 		success = true;
 	}
 
-	if (success && embedInFiles) {
-		EmbedCoverInAlbumMp3s(albumFolderPath, targetJpgPath);
+	if (success) {
+		std::error_code ec;
+		if (fs::exists(targetJpgPath.GetString(), ec)) {
+			fs::copy_file(targetJpgPath.GetString(), folderJpgPath.GetString(), fs::copy_options::overwrite_existing, ec);
+		}
+
+		if (embedInFiles) {
+			EmbedCoverInAlbumMp3s(albumFolderPath, targetJpgPath);
+		}
 	}
 	return success;
 }
-
 
 
 // Bestehende 3-Parameter-Version leitet weiter (ohne Einbetten)
@@ -3644,15 +3778,7 @@ bool CLyricsPlayerDlg::TryDownloadFromLrcLibCover(const CString& artist, const C
 
 
 
-struct LoadCoverThreadParams {
-	CLyricsPlayerDlg* pDlg;
-	CString albumFolder;
-	CString artist;
-	CString album;
-	CString sampleMp3;
-	HTREEITEM hAlbumNode;
-	bool allCheckboxesUnchecked;
-};
+
 
 struct LoadCoverResultData {
 	CString albumFolder;
@@ -3666,15 +3792,35 @@ struct LoadCoverResultData {
 
 
 
-
+// In LyricsPlayerDlg.cpp (direkt oberhalb von OnLoadCover):
+struct LoadCoverThreadParams {
+	CLyricsPlayerDlg* pDlg;
+	CString albumFolder;
+	CString artist;
+	CString album;
+	CString sampleMp3;
+	HTREEITEM hAlbumNode;
+	bool useItunes;
+	bool useMusicBrainz;
+	bool useDeezer;
+	bool allCheckboxesUnchecked;
+};
 
 void CLyricsPlayerDlg::OnLoadCover() {
 	CString albumFolder, artist, album, sampleMp3;
 	HTREEITEM hAlbumNode = NULL;
 
-	// Am Anfang von OnLoadCover() (nach ResolveAlbumFromContext):
+	if (!ResolveAlbumFromContext(albumFolder, artist, album, sampleMp3, hAlbumNode)) {
+		m_hContextTreeItem = NULL;
+		return;
+	}
+	m_hContextTreeItem = NULL;
+
+	// Erst NACH ResolveAlbumFromContext den gefüllten Ordnerpfad prüfen
 	std::wstring folderKey = albumFolder.GetString();
-	std::transform(folderKey.begin(), folderKey.end(), folderKey.begin(), ::towlower);
+	for (size_t i = 0; i < folderKey.size(); ++i) {
+		if (folderKey[i] >= L'A' && folderKey[i] <= L'Z') folderKey[i] += 32;
+	}
 	{
 		CSingleLock lock(&m_csCoverJobs, TRUE);
 		if (!m_activeCoverJobs.insert(folderKey).second) {
@@ -3682,11 +3828,9 @@ void CLyricsPlayerDlg::OnLoadCover() {
 		}
 	}
 
-	if (!ResolveAlbumFromContext(albumFolder, artist, album, sampleMp3, hAlbumNode)) {
-		m_hContextTreeItem = NULL;
-		return;
-	}
-	m_hContextTreeItem = NULL;
+	bool bItunes = (m_chkItunes.GetCheck() == BST_CHECKED);
+	bool bMusicBrainz = (m_chkMusicBrainz.GetCheck() == BST_CHECKED);
+	bool bDeezer = (m_chkDeezer.GetCheck() == BST_CHECKED);
 
 	LoadCoverThreadParams* pParams = new LoadCoverThreadParams();
 	pParams->pDlg = this;
@@ -3695,16 +3839,14 @@ void CLyricsPlayerDlg::OnLoadCover() {
 	pParams->album = album;
 	pParams->sampleMp3 = sampleMp3;
 	pParams->hAlbumNode = hAlbumNode;
-	pParams->allCheckboxesUnchecked =
-		(m_chkItunes.GetCheck() != BST_CHECKED &&
-			m_chkMusicBrainz.GetCheck() != BST_CHECKED &&
-			m_chkDeezer.GetCheck() != BST_CHECKED);
+	pParams->useItunes = bItunes;
+	pParams->useMusicBrainz = bMusicBrainz;
+	pParams->useDeezer = bDeezer;
+	pParams->allCheckboxesUnchecked = (!bItunes && !bMusicBrainz && !bDeezer);
 
 	NotifyDownloadStarted();
 	AfxBeginThread(LoadCoverThreadProc, pParams);
 }
-
-
 
 
 UINT AFX_CDECL CLyricsPlayerDlg::LoadCoverThreadProc(LPVOID pParam) {
@@ -3712,15 +3854,28 @@ UINT AFX_CDECL CLyricsPlayerDlg::LoadCoverThreadProc(LPVOID pParam) {
 	CLyricsPlayerDlg* pDlg = pParams->pDlg;
 
 	CString targetJpgPath = pParams->albumFolder + L"\\cover.jpg";
-	bool downloaded = pDlg->DownloadCoverArt(pParams->albumFolder, pParams->artist, pParams->album);
+	CString folderJpgPath = pParams->albumFolder + L"\\Folder.jpg";
+	std::error_code ec;
 
-	// Manueller Fallback, falls alle 3 Checkboxen deaktiviert sind
+	bool downloaded = pDlg->DownloadCoverArt(
+		pParams->albumFolder,
+		pParams->artist,
+		pParams->album,
+		pParams->useItunes,
+		pParams->useMusicBrainz,
+		pParams->useDeezer,
+		false // Nicht in die Audiodateien einbetten
+		);
+
+	// Manueller Fallback, falls alle 3 Checkboxen deaktiviert sind (ebenfalls ohne Einbetten)
 	if (!downloaded && pParams->allCheckboxesUnchecked) {
 		if (pDlg->TryDownloadFromItunes(pParams->artist, pParams->album, targetJpgPath) ||
 			pDlg->TryDownloadFromMusicBrainz(pParams->artist, pParams->album, targetJpgPath) ||
 			pDlg->TryDownloadFromDeezer(pParams->artist, pParams->album, targetJpgPath)) {
 			downloaded = true;
-			pDlg->EmbedCoverInAlbumMp3s(pParams->albumFolder, targetJpgPath);
+			if (fs::exists(targetJpgPath.GetString(), ec)) {
+				fs::copy_file(targetJpgPath.GetString(), folderJpgPath.GetString(), fs::copy_options::overwrite_existing, ec);
+			}
 		}
 	}
 
@@ -3731,7 +3886,7 @@ UINT AFX_CDECL CLyricsPlayerDlg::LoadCoverThreadProc(LPVOID pParam) {
 	pRes->targetJpgPath = targetJpgPath;
 	pRes->hAlbumNode = pParams->hAlbumNode;
 	pRes->hNewBmp = NULL;
-	pRes->success = (downloaded && fs::exists(targetJpgPath.GetString()));
+	pRes->success = (downloaded && fs::exists(targetJpgPath.GetString(), ec));
 
 	if (pRes->success) {
 		pRes->hNewBmp = CreateScaledCoverBitmap(pParams->sampleMp3);
@@ -3765,7 +3920,6 @@ UINT AFX_CDECL CLyricsPlayerDlg::LoadCoverThreadProc(LPVOID pParam) {
 
 LRESULT CLyricsPlayerDlg::OnCoverLoaded(WPARAM wParam, LPARAM lParam) {
 
-	NotifyDownloadFinished();
 
 	LoadCoverResultData* pRes = reinterpret_cast<LoadCoverResultData*>(lParam);
 	if (pRes == nullptr) return 0;
@@ -3829,7 +3983,20 @@ CString CLyricsPlayerDlg::CleanSearchTerm(const CString& input) {
 
 
 
+
+
+
 std::string CLyricsPlayerDlg::HttpGetFromHost(const CString& host, const CString& path, bool useHttps) {
+	struct NetActivityGuard {
+		HWND hWnd;
+		NetActivityGuard(HWND h) : hWnd(h) {
+			if (hWnd && ::IsWindow(hWnd)) ::PostMessage(hWnd, WM_USER_NET_ACTIVITY, 1, 0);
+		}
+		~NetActivityGuard() {
+			if (hWnd && ::IsWindow(hWnd)) ::PostMessage(hWnd, WM_USER_NET_ACTIVITY, 0, 0);
+		}
+	} netGuard(GetSafeHwnd());
+
 	HINTERNET hSession = WinHttpOpen(L"LyricsPlayerMFC/1.0 (https://github.com)",
 		WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 		WINHTTP_NO_PROXY_NAME,
@@ -3884,6 +4051,9 @@ std::string CLyricsPlayerDlg::HttpGetFromHost(const CString& host, const CString
 	WinHttpCloseHandle(hSession);
 	return responseBody;
 }
+
+
+
 
 
 int CLyricsPlayerDlg::GetEncoderClsid(const WCHAR* format, CLSID* pClsid) {
@@ -4231,7 +4401,7 @@ void CLyricsPlayerDlg::OnBnClickedBtnUpdateLib() {
 	if (GetDlgItem(IDC_BTN_SCAN))       GetDlgItem(IDC_BTN_SCAN)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_UPDATE_LIB)) GetDlgItem(IDC_BTN_UPDATE_LIB)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_BTN_CLEAR_DB)) GetDlgItem(IDC_BTN_CLEAR_DB)->EnableWindow(FALSE);
-	
+	if (GetDlgItem(IDC_BTN_OPEN_DB)) GetDlgItem(IDC_BTN_OPEN_DB)->EnableWindow(FALSE);
 
 	if (m_pScanDlg == nullptr) {
 		m_pScanDlg = new CScanProgressDlg(this);
@@ -4251,14 +4421,10 @@ void CLyricsPlayerDlg::OnBnClickedBtnUpdateLib() {
 	pParams->useLrcGet = (m_chkLrcGet.GetCheck() == BST_CHECKED);
 
 	m_bCancelThread = false;
+	m_isDbWriting = true;
+
 	m_pWorkerThread = AfxBeginThread(UpdateLibraryThreadProc, pParams);
 }
-
-
-
-
-
-
 
 
 UINT AFX_CDECL CLyricsPlayerDlg::UpdateLibraryThreadProc(LPVOID pParam) {
@@ -4299,16 +4465,20 @@ UINT AFX_CDECL CLyricsPlayerDlg::UpdateLibraryThreadProc(LPVOID pParam) {
 
 	int total = static_cast<int>(allTracks.size());
 	if (total == 0) {
+		::MessageBox(pDlg->GetSafeHwnd(), L"Keine Einträge in der Tabelle 'Tracks' der aktuellen Datenbank gefunden!", L"Update-Diagnose", MB_ICONWARNING);
 		pDlg->PostMessage(WM_USER_SCAN_FINISHED, 0, 0);
 		return 0;
 	}
 
-	// ProgressBar im CScanProgressDlg auf 0 zurücksetzen und Gesamtanzahl übergeben
 	pDlg->PostMessage(WM_USER_SCAN_PROGRESS, 0, static_cast<LPARAM>(total));
 
 	std::set<std::wstring> processedAlbumFolders;
+	int existingFiles = 0;
+	int coversSaved = 0;
+	int lyricsSaved = 0;
+	CString firstSampleInfo;
 
-	// 2. Jeden Song durchgehen (nur cover.jpg, Folder.jpg & .lrc auf Festplatte speichern)
+	// 2. Jeden Song durchgehen (nur cover.jpg, Folder.jpg & .lrc auf Festplatte speichern, kein Einbetten)
 	for (int i = 0; i < total; ++i) {
 		if (pDlg->m_bCancelThread) break;
 
@@ -4317,9 +4487,15 @@ UINT AFX_CDECL CLyricsPlayerDlg::UpdateLibraryThreadProc(LPVOID pParam) {
 		std::error_code ec;
 
 		if (!fs::exists(mp3P, ec)) {
-			pDlg->PostMessage(WM_USER_SCAN_PROGRESS, static_cast<WPARAM>(i + 1), static_cast<LPARAM>(total));
+			if (firstSampleInfo.IsEmpty()) {
+				firstSampleInfo.Format(L"Datei fehlt auf Festplatte:\n%s", track.filePath);
+			}
+			if ((i + 1) % 5 == 0 || (i + 1) == total) {
+				pDlg->PostMessage(WM_USER_SCAN_PROGRESS, static_cast<WPARAM>(i + 1), static_cast<LPARAM>(total));
+			}
 			continue;
 		}
+		existingFiles++;
 
 		CString albumFolder = mp3P.parent_path().c_str();
 		CString coverJpg = albumFolder + L"\\cover.jpg";
@@ -4330,84 +4506,112 @@ UINT AFX_CDECL CLyricsPlayerDlg::UpdateLibraryThreadProc(LPVOID pParam) {
 		CString searchAlbum = !tags.album.IsEmpty() ? tags.album : track.album;
 		CString searchTitle = !tags.title.IsEmpty() ? tags.title : track.title;
 
-		// --- A) COVER PRÜFEN & ALS cover.jpg / Folder.jpg SPEICHERN (einmal pro Album-Ordner) ---
+		if (searchArtist.IsEmpty() || searchArtist.CompareNoCase(L"Unbekannter Interpret") == 0) {
+			searchArtist = mp3P.parent_path().parent_path().filename().c_str();
+		}
+		if (searchAlbum.IsEmpty() || searchAlbum.CompareNoCase(L"Unbekanntes Album") == 0) {
+			searchAlbum = mp3P.parent_path().filename().c_str();
+		}
+		if (searchTitle.IsEmpty()) {
+			searchTitle = mp3P.stem().c_str();
+		}
+
+		if (firstSampleInfo.IsEmpty()) {
+			firstSampleInfo.Format(L"1. Datei: %s\nInterpret: '%s'\nAlbum: '%s'\nTitel: '%s'",
+				track.filePath, searchArtist, searchAlbum, searchTitle);
+		}
+
+		// --- A) COVER PRÜFEN & ALS cover.jpg / Folder.jpg SPEICHERN ---
 		std::wstring folderKey = albumFolder.GetString();
 		if (processedAlbumFolders.find(folderKey) == processedAlbumFolders.end()) {
 			processedAlbumFolders.insert(folderKey);
 
+			ec.clear();
 			bool hasLocalCover = fs::exists(coverJpg.GetString(), ec);
+			bool newlyDownloaded = false;
+
 			if (!hasLocalCover) {
-				// Falls ein APIC-Cover in der MP3 steckt -> direkt als JPG-Dateien extrahieren
-				if (!tags.coverData.empty()) {
-					std::string rawImg(reinterpret_cast<const char*>(tags.coverData.data()), tags.coverData.size());
-					hasLocalCover = pDlg->SaveAsRealJpegAndFolderJpg(rawImg, albumFolder);
+				if (useItunes && pDlg->TryDownloadFromItunes(searchArtist, searchAlbum, coverJpg)) {
+					hasLocalCover = true;
+					newlyDownloaded = true;
 				}
-				else {
-					// Online suchen (1. iTunes -> 2. MusicBrainz -> 3. Deezer)
-					if (useItunes && pDlg->TryDownloadFromItunes(searchArtist, searchAlbum, coverJpg)) {
-						hasLocalCover = true;
-					}
-					else if (useMusicBrainz && pDlg->TryDownloadFromMusicBrainz(searchArtist, searchAlbum, coverJpg)) {
-						hasLocalCover = true;
-					}
-					else if (useDeezer && pDlg->TryDownloadFromDeezer(searchArtist, searchAlbum, coverJpg)) {
-						hasLocalCover = true;
-					}
+				else if (useMusicBrainz && pDlg->TryDownloadFromMusicBrainz(searchArtist, searchAlbum, coverJpg)) {
+					hasLocalCover = true;
+					newlyDownloaded = true;
+				}
+				else if (useDeezer && pDlg->TryDownloadFromDeezer(searchArtist, searchAlbum, coverJpg)) {
+					hasLocalCover = true;
+					newlyDownloaded = true;
 				}
 			}
 
-			// Sicherstellen, dass auch Folder.jpg existiert
-			if (hasLocalCover && fs::exists(coverJpg.GetString(), ec) && !fs::exists(folderJpg.GetString(), ec)) {
-				fs::copy_file(coverJpg.GetString(), folderJpg.GetString(), ec);
+			ec.clear();
+			if (hasLocalCover && fs::exists(coverJpg.GetString(), ec)) {
+				fs::copy_file(coverJpg.GetString(), folderJpg.GetString(), fs::copy_options::overwrite_existing, ec);
+				if (newlyDownloaded) coversSaved++;
 			}
 		}
 
-		// --- B) LYRICS PRÜFEN & ALS .lrc SPEICHERN (bevorzugt mit Zeitstempeln) ---
+		// --- B) LYRICS PRÜFEN & ALS .lrc SPEICHERN ---
 		fs::path lrcP = mp3P;
 		lrcP.replace_extension(L".lrc");
+		ec.clear();
 
-		if (!fs::exists(lrcP, ec)) {
+		if (useLrcGet && !fs::exists(lrcP, ec)) {
 			bool embeddedHasTimestamps = (tags.lyrics.Find(L"[0") != -1 || tags.lyrics.Find(L"[1") != -1 || tags.lyrics.Find(L"[2") != -1);
 
 			if (embeddedHasTimestamps) {
-				std::ofstream outFile(lrcP.c_str(), std::ios::binary);
+				std::ofstream outFile(lrcP.c_str(), std::ios::binary | std::ios::trunc);
 				if (outFile.is_open()) {
 					std::string utf8Lyrics = pDlg->ToUtf8(tags.lyrics);
 					outFile.write(utf8Lyrics.data(), utf8Lyrics.size());
 					outFile.close();
+					lyricsSaved++;
 				}
 			}
-			else if (useLrcGet) {
+			else {
 				Mp3TagInfo lrcQueryTags;
 				lrcQueryTags.artist = searchArtist;
 				lrcQueryTags.album = searchAlbum;
 				lrcQueryTags.title = searchTitle;
 
-				// Online nach synchronisierten Lyrics suchen
 				bool ok = pDlg->DownloadLyricsFromLrcLib(track.filePath, lrcQueryTags, 0);
+				if (!ok && !searchAlbum.IsEmpty()) {
+					lrcQueryTags.album.Empty();
+					ok = pDlg->DownloadLyricsFromLrcLib(track.filePath, lrcQueryTags, 0);
+				}
 
-				// Fallback auf ungetimte MP3-Lyrics, falls online nichts gefunden wurde
-				if (!ok && !tags.lyrics.IsEmpty()) {
-					std::ofstream outFile(lrcP.c_str(), std::ios::binary);
+				if (ok) {
+					lyricsSaved++;
+				}
+				else if (!tags.lyrics.IsEmpty()) {
+					std::ofstream outFile(lrcP.c_str(), std::ios::binary | std::ios::trunc);
 					if (outFile.is_open()) {
 						std::string utf8Lyrics = pDlg->ToUtf8(tags.lyrics);
 						outFile.write(utf8Lyrics.data(), utf8Lyrics.size());
 						outFile.close();
+						lyricsSaved++;
 					}
 				}
 			}
 		}
 
-		// Fortschritt im CScanProgressDlg aktualisieren
-		pDlg->PostMessage(WM_USER_SCAN_PROGRESS, static_cast<WPARAM>(i + 1), static_cast<LPARAM>(total));
+		if ((i + 1) % 5 == 0 || (i + 1) == total) {
+			pDlg->PostMessage(WM_USER_SCAN_PROGRESS, static_cast<WPARAM>(i + 1), static_cast<LPARAM>(total));
+		}
 	}
+
+	CString debugSummary;
+	debugSummary.Format(
+		L"DB-Einträge: %d | Gefunden auf HDD: %d\nNeue Cover: %d | Neue Lyrics: %d\nFlags: iTunes=%d, MB=%d, Deezer=%d, LRC=%d\n\n%s",
+		total, existingFiles, coversSaved, lyricsSaved,
+		useItunes ? 1 : 0, useMusicBrainz ? 1 : 0, useDeezer ? 1 : 0, useLrcGet ? 1 : 0,
+		firstSampleInfo);
+	::MessageBox(pDlg->GetSafeHwnd(), debugSummary, L"Update-Diagnose", MB_ICONINFORMATION);
 
 	// 3. Nach dem Update das TreeView frisch mit den neuen Covern aus der DB laden
 	return LoadOnlyThreadProc(pDlg);
 }
-
-
-
 
 
 
@@ -4730,6 +4934,9 @@ struct LoadLyricsResultData {
 	bool currentTrackUpdated;
 };
 
+
+
+
 void CLyricsPlayerDlg::OnLoadLyrics() {
 	HTREEITEM hTarget = m_hContextTreeItem;
 	m_hContextTreeItem = NULL;
@@ -4782,6 +4989,9 @@ void CLyricsPlayerDlg::OnLoadLyrics() {
 	NotifyDownloadStarted();
 	AfxBeginThread(LoadLyricsThreadProc, pParams);
 }
+
+
+
 
 UINT AFX_CDECL CLyricsPlayerDlg::LoadLyricsThreadProc(LPVOID pParam) {
 	LoadLyricsThreadParams* pParams = reinterpret_cast<LoadLyricsThreadParams*>(pParam);
@@ -4856,7 +5066,7 @@ UINT AFX_CDECL CLyricsPlayerDlg::LoadLyricsThreadProc(LPVOID pParam) {
 
 LRESULT CLyricsPlayerDlg::OnLyricsLoaded(WPARAM wParam, LPARAM lParam) {
 
-	NotifyDownloadFinished();
+	
 
 	LoadLyricsResultData* pRes = reinterpret_cast<LoadLyricsResultData*>(lParam);
 	if (pRes == nullptr) return 0;
@@ -7571,6 +7781,7 @@ void CLyricsPlayerDlg::ClearTreeAndMemory() {
 
 
 
+
 void CLyricsPlayerDlg::LoadAnimatedSpinnerGif(UINT nResourceID) {
 	for (size_t i = 0; i < m_spinnerFrames.size(); ++i) {
 		if (m_spinnerFrames[i] != NULL) DeleteObject(m_spinnerFrames[i]);
@@ -7588,54 +7799,148 @@ void CLyricsPlayerDlg::LoadAnimatedSpinnerGif(UINT nResourceID) {
 	void* pSrc = LockResource(hResData);
 	if (!pSrc) return;
 
-	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, resSize);
-	if (!hMem) return;
-
-	void* pDst = GlobalLock(hMem);
-	if (pDst) {
-		memcpy(pDst, pSrc, resSize);
-		GlobalUnlock(hMem);
+	IWICImagingFactory* pFactory = nullptr;
+	HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory1, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pFactory));
+	if (hr == CO_E_NOTINITIALIZED) {
+		CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+		hr = CoCreateInstance(CLSID_WICImagingFactory1, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pFactory));
+	}
+	if (FAILED(hr) || pFactory == nullptr) {
+		return;
 	}
 
-	IStream* pStream = nullptr;
-	if (SUCCEEDED(CreateStreamOnHGlobal(hMem, TRUE, &pStream))) {
-#ifdef _DEBUG
-#undef new
-#endif
-		Gdiplus::Bitmap* pGif = Gdiplus::Bitmap::FromStream(pStream);
-#ifdef _DEBUG
-#define new DEBUG_NEW
-#endif
-		if (pGif && pGif->GetLastStatus() == Gdiplus::Ok) {
-			GUID pageGuid = Gdiplus::FrameDimensionTime;
-			UINT frameCount = pGif->GetFrameCount(&pageGuid);
-			if (frameCount == 0) frameCount = 1;
+	IWICStream* pWicStream = nullptr;
+	if (SUCCEEDED(pFactory->CreateStream(&pWicStream))) {
+		if (SUCCEEDED(pWicStream->InitializeFromMemory(reinterpret_cast<BYTE*>(pSrc), resSize))) {
+			IWICBitmapDecoder* pDecoder = nullptr;
+			if (SUCCEEDED(pFactory->CreateDecoderFromStream(pWicStream, NULL, WICDecodeMetadataCacheOnLoad, &pDecoder))) {
+				UINT frameCount = 0;
+				pDecoder->GetFrameCount(&frameCount);
 
-			for (UINT f = 0; f < frameCount; ++f) {
-				pGif->SelectActiveFrame(&pageGuid, f);
-
-				// Jeden Frame in ein eigenes, eigenständiges GDI+ Bitmap kopieren und als HBITMAP sichern
-				int w = static_cast<int>(pGif->GetWidth());
-				int h = static_cast<int>(pGif->GetHeight());
-				if (w > 0 && h > 0) {
-					Gdiplus::Bitmap frameCopy(w, h, PixelFormat32bppARGB);
-					Gdiplus::Graphics g(&frameCopy);
-					g.DrawImage(pGif, 0, 0, w, h);
-
-					HBITMAP hBmp = NULL;
-					if (frameCopy.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &hBmp) == Gdiplus::Ok && hBmp != NULL) {
-						m_spinnerFrames.push_back(hBmp);
+				// Gesamtgröße des GIFs bestimmen (für Frame-Compositing bei Teil-Updates)
+				UINT canvasW = 0, canvasH = 0;
+				if (frameCount > 0) {
+					IWICBitmapFrameDecode* pFirstFrame = nullptr;
+					if (SUCCEEDED(pDecoder->GetFrame(0, &pFirstFrame))) {
+						pFirstFrame->GetSize(&canvasW, &canvasH);
+						pFirstFrame->Release();
 					}
 				}
+
+				if (canvasW > 0 && canvasH > 0) {
+					std::vector<BYTE> canvasBuffer(canvasW * canvasH * 4, 0);
+
+					for (UINT i = 0; i < frameCount; ++i) {
+						IWICBitmapFrameDecode* pFrame = nullptr;
+						if (SUCCEEDED(pDecoder->GetFrame(i, &pFrame))) {
+							// Offset und Disposal-Methode des Einzelbildes auslesen
+							UINT left = 0, top = 0, fw = 0, fh = 0;
+							pFrame->GetSize(&fw, &fh);
+							BYTE disposal = 0;
+
+							IWICMetadataQueryReader* pMeta = nullptr;
+							if (SUCCEEDED(pFrame->GetMetadataQueryReader(&pMeta))) {
+								PROPVARIANT propVal;
+								PropVariantInit(&propVal);
+								if (SUCCEEDED(pMeta->GetMetadataByName(L"/imgdesc/Left", &propVal)) && propVal.vt == VT_UI2) {
+									left = propVal.uiVal;
+								}
+								PropVariantClear(&propVal);
+
+								if (SUCCEEDED(pMeta->GetMetadataByName(L"/imgdesc/Top", &propVal)) && propVal.vt == VT_UI2) {
+									top = propVal.uiVal;
+								}
+								PropVariantClear(&propVal);
+
+								if (SUCCEEDED(pMeta->GetMetadataByName(L"/grctlext/Disposal", &propVal)) && propVal.vt == VT_UI1) {
+									disposal = propVal.bVal;
+								}
+								PropVariantClear(&propVal);
+								pMeta->Release();
+							}
+
+							std::vector<BYTE> prevCanvas = canvasBuffer;
+
+							IWICFormatConverter* pConverter = nullptr;
+							if (SUCCEEDED(pFactory->CreateFormatConverter(&pConverter))) {
+								if (SUCCEEDED(pConverter->Initialize(pFrame, GUID_WICPixelFormat32bppPBGRA,
+									WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))) {
+
+									std::vector<BYTE> frameBuf(fw * fh * 4);
+									if (SUCCEEDED(pConverter->CopyPixels(NULL, fw * 4, static_cast<UINT>(frameBuf.size()), frameBuf.data()))) {
+										// Frame per Alpha-Blending auf das Gesamt-Canvas zeichnen
+										for (UINT y = 0; y < fh && (top + y) < canvasH; ++y) {
+											for (UINT x = 0; x < fw && (left + x) < canvasW; ++x) {
+												const BYTE* srcPx = &frameBuf[(y * fw + x) * 4];
+												BYTE* dstPx = &canvasBuffer[((top + y) * canvasW + (left + x)) * 4];
+
+												BYTE srcA = srcPx[3];
+												if (srcA == 255) {
+													dstPx[0] = srcPx[0];
+													dstPx[1] = srcPx[1];
+													dstPx[2] = srcPx[2];
+													dstPx[3] = 255;
+												}
+												else if (srcA > 0) {
+													UINT invA = 255 - srcA;
+													dstPx[0] = static_cast<BYTE>(srcPx[0] + (dstPx[0] * invA) / 255);
+													dstPx[1] = static_cast<BYTE>(srcPx[1] + (dstPx[1] * invA) / 255);
+													dstPx[2] = static_cast<BYTE>(srcPx[2] + (dstPx[2] * invA) / 255);
+													dstPx[3] = static_cast<BYTE>(srcA + (dstPx[3] * invA) / 255);
+												}
+											}
+										}
+
+										// Fertiges Gesamtbild als 32-Bit HBITMAP sichern
+										BITMAPINFO bmi = { 0 };
+										bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+										bmi.bmiHeader.biWidth = static_cast<LONG>(canvasW);
+										bmi.bmiHeader.biHeight = -static_cast<LONG>(canvasH);
+										bmi.bmiHeader.biPlanes = 1;
+										bmi.bmiHeader.biBitCount = 32;
+										bmi.bmiHeader.biCompression = BI_RGB;
+
+										void* pBits = nullptr;
+										HDC hdcScreen = ::GetDC(NULL);
+										HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, &pBits, NULL, 0);
+										::ReleaseDC(NULL, hdcScreen);
+
+										if (hBmp != NULL && pBits != nullptr) {
+											memcpy(pBits, canvasBuffer.data(), canvasBuffer.size());
+											m_spinnerFrames.push_back(hBmp);
+										}
+									}
+								}
+								pConverter->Release();
+							}
+
+							// Disposal-Methode des GIF-Frames für das nächste Bild anwenden
+							if (disposal == 2) {
+								// Bereich auf transparent zurücksetzen
+								for (UINT y = 0; y < fh && (top + y) < canvasH; ++y) {
+									for (UINT x = 0; x < fw && (left + x) < canvasW; ++x) {
+										BYTE* dstPx = &canvasBuffer[((top + y) * canvasW + (left + x)) * 4];
+										dstPx[0] = dstPx[1] = dstPx[2] = dstPx[3] = 0;
+									}
+								}
+							}
+							else if (disposal == 3) {
+								// Vorherigen Zustand wiederherstellen
+								canvasBuffer = prevCanvas;
+							}
+
+							pFrame->Release();
+						}
+					}
+				}
+				pDecoder->Release();
 			}
 		}
-		if (pGif) delete pGif;
-		pStream->Release();
+		pWicStream->Release();
 	}
-	else {
-		GlobalFree(hMem);
-	}
+	pFactory->Release();
 }
+
 
 void CLyricsPlayerDlg::DrawSpinnerFrame(CDC& dc, const CRect& rect) {
 	int w = rect.Width();
@@ -7648,26 +7953,37 @@ void CLyricsPlayerDlg::DrawSpinnerFrame(CDC& dc, const CRect& rect) {
 	memBmp.CreateCompatibleBitmap(&dc, w, h);
 	CBitmap* pOldBmp = memDC.SelectObject(&memBmp);
 
-	// Hintergrund füllen
 	memDC.FillSolidRect(0, 0, w, h, COLOR_BG_MAIN);
 
-	if (!m_spinnerFrames.empty()) {
-		size_t idx = (m_activeDownloadCount > 0) ? (m_spinnerCurrentFrame % m_spinnerFrames.size()) : 0;
-		HBITMAP hFrame = m_spinnerFrames[idx];
+	Gdiplus::Graphics g(memDC.GetSafeHdc());
+	g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 
-		if (hFrame != NULL) {
-			BITMAP bm = { 0 };
-			GetObject(hFrame, sizeof(bm), &bm);
+	bool isSpinning = (m_activeDownloadCount > 0) || (GetTickCount64() < m_spinnerMinEndTime);
 
-			CDC bmpDC;
-			bmpDC.CreateCompatibleDC(&memDC);
-			HGDIOBJ pOldFrame = bmpDC.SelectObject(hFrame);
+	float cx = w / 2.0f;
+	float cy = h / 2.0f;
+	float radius = (std::min)(w, h) * 0.36f;
+	float dotR = (std::min)(w, h) * 0.09f;
+	if (dotR < 1.3f) dotR = 1.3f;
 
-			BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-			memDC.AlphaBlend(0, 0, w, h, &bmpDC, 0, 0, bm.bmWidth, bm.bmHeight, bf);
+	const int numDots = 12;
+	for (int i = 0; i < numDots; ++i) {
+		double angle = (i * 2.0 * 3.14159265358979323846) / numDots;
+		float dx = cx + static_cast<float>(cos(angle)) * radius - dotR;
+		float dy = cy + static_cast<float>(sin(angle)) * radius - dotR;
 
-			bmpDC.SelectObject(pOldFrame);
+		BYTE alpha = 55;
+		Gdiplus::Color dotColor(alpha, 120, 120, 120); // Ruhezustand: dezent grau
+
+		if (isSpinning) {
+			int dist = (static_cast<int>(m_spinnerCurrentFrame % numDots) - i + numDots) % numDots;
+			alpha = static_cast<BYTE>(255 - (dist * 18));
+			if (alpha < 40) alpha = 40;
+			dotColor = Gdiplus::Color(alpha, 0, 110, 220); // Aktiv: leuchtendes Blau
 		}
+
+		Gdiplus::SolidBrush brush(dotColor);
+		g.FillEllipse(&brush, dx, dy, dotR * 2.0f, dotR * 2.0f);
 	}
 
 	dc.BitBlt(rect.left, rect.top, w, h, &memDC, 0, 0, SRCCOPY);
@@ -7677,14 +7993,15 @@ void CLyricsPlayerDlg::DrawSpinnerFrame(CDC& dc, const CRect& rect) {
 
 
 
-
 void CLyricsPlayerDlg::NotifyDownloadStarted() {
 	long count = InterlockedIncrement(&m_activeDownloadCount);
+	m_spinnerMinEndTime = GetTickCount64() + 1500;
 	if (count == 1) {
-		m_spinnerCurrentFrame = 0;
-		SetTimer(5, 80, NULL); // Timer 5: Animiert das 16x16 GIF mit ~12.5 FPS
+		SetTimer(5, 70, NULL); // Kein Reset von m_spinnerCurrentFrame
 	}
 }
+
+
 
 void CLyricsPlayerDlg::NotifyDownloadFinished() {
 	long count = InterlockedDecrement(&m_activeDownloadCount);
@@ -7692,7 +8009,7 @@ void CLyricsPlayerDlg::NotifyDownloadFinished() {
 		m_activeDownloadCount = 0;
 		KillTimer(5);
 
-		// Fläche wieder sauber mit dem Hintergrund übermalen (Spinner verschwindet)
+		// Zurück auf statisches Frame 0 zeichnen
 		if (m_picSpinner.GetSafeHwnd()) {
 			CRect rc;
 			m_picSpinner.GetWindowRect(&rc);
@@ -7705,6 +8022,393 @@ void CLyricsPlayerDlg::NotifyDownloadFinished() {
 
 
 
+
 BOOL CLyricsPlayerDlg::OnEraseBkgnd(CDC* pDC) {
 	return TRUE; // OnPaint() zeichnet den kompletten Hintergrund flackerfrei selbst
+}
+
+
+static int CALLBACK EnumWindowsFontsProc(const LOGFONT* lpelfe, const TEXTMETRIC* lpntme, DWORD FontType, LPARAM lParam) {
+	// Vertikale "@" - Fonts ausblenden & nur TrueType/OpenType-Systemfonts auflisten
+	if (lpelfe->lfFaceName[0] == L'@') return 1;
+	if ((FontType & TRUETYPE_FONTTYPE) == 0) return 1;
+
+	std::set<std::wstring>* pFontSet = reinterpret_cast<std::set<std::wstring>*>(lParam);
+	pFontSet->insert(lpelfe->lfFaceName);
+	return 1;
+}
+
+void CLyricsPlayerDlg::PopulateLyricsFontControls() {
+	if (!m_cmbLyricsFont.GetSafeHwnd() || !m_cmbLyricsSize.GetSafeHwnd()) return;
+
+	// 1. Alle installierten Windows-TrueType-Fonts sammeln (duplikatfrei & alphabetisch)
+	std::set<std::wstring> fontNames;
+	CClientDC dc(this);
+	LOGFONT lf = { 0 };
+	lf.lfCharSet = DEFAULT_CHARSET;
+	EnumFontFamiliesEx(dc.GetSafeHdc(), &lf, EnumWindowsFontsProc, reinterpret_cast<LPARAM>(&fontNames), 0);
+
+	m_cmbLyricsFont.ResetContent();
+	for (const auto& name : fontNames) {
+		m_cmbLyricsFont.AddString(name.c_str());
+	}
+
+	int fontIdx = m_cmbLyricsFont.FindStringExact(-1, m_lyricsFontName);
+	if (fontIdx == CB_ERR) fontIdx = m_cmbLyricsFont.FindStringExact(-1, L"Segoe UI");
+	if (fontIdx != CB_ERR) m_cmbLyricsFont.SetCurSel(fontIdx);
+
+	// 2. Punktgrößen befüllen
+	m_cmbLyricsSize.ResetContent();
+	const int sizes[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36 };
+	int selSizeIdx = 3; // Standard: 11 pt
+	for (int i = 0; i < _countof(sizes); ++i) {
+		CString s;
+		s.Format(L"%d", sizes[i]);
+		m_cmbLyricsSize.AddString(s);
+		if (sizes[i] == m_lyricsFontSize) {
+			selSizeIdx = i;
+		}
+	}
+	m_cmbLyricsSize.SetCurSel(selSizeIdx);
+
+	// 3. Checkboxen setzen & Schrift sofort anwenden
+	m_chkLyricsBold.SetCheck(m_bLyricsBold ? BST_CHECKED : BST_UNCHECKED);
+	m_chkLyricsItalic.SetCheck(m_bLyricsItalic ? BST_CHECKED : BST_UNCHECKED);
+
+	m_listLyrics.SetLyricsFont(m_lyricsFontName, m_lyricsFontSize, m_bLyricsBold, m_bLyricsItalic);
+}
+
+void CLyricsPlayerDlg::ApplyAndSaveLyricsFont() {
+	int fIdx = m_cmbLyricsFont.GetCurSel();
+	if (fIdx != CB_ERR) m_cmbLyricsFont.GetLBText(fIdx, m_lyricsFontName);
+
+	int sIdx = m_cmbLyricsSize.GetCurSel();
+	if (sIdx != CB_ERR) {
+		CString sizeStr;
+		m_cmbLyricsSize.GetLBText(sIdx, sizeStr);
+		m_lyricsFontSize = _wtoi(sizeStr);
+	}
+
+	m_bLyricsBold = (m_chkLyricsBold.GetCheck() == BST_CHECKED);
+	m_bLyricsItalic = (m_chkLyricsItalic.GetCheck() == BST_CHECKED);
+
+	m_listLyrics.SetLyricsFont(m_lyricsFontName, m_lyricsFontSize, m_bLyricsBold, m_bLyricsItalic);
+	SaveIniAppearanceSettings();
+}
+
+void CLyricsPlayerDlg::OnCbnSelchangeComboLyricsFont() { ApplyAndSaveLyricsFont(); }
+void CLyricsPlayerDlg::OnCbnSelchangeComboLyricsSize() { ApplyAndSaveLyricsFont(); }
+void CLyricsPlayerDlg::OnBnClickedChkLyricsBold() { ApplyAndSaveLyricsFont(); }
+void CLyricsPlayerDlg::OnBnClickedChkLyricsItalic() { ApplyAndSaveLyricsFont(); }
+
+
+
+HTREEITEM CLyricsPlayerDlg::GetRandomTrackItemFromTree() {
+	std::vector<HTREEITEM> allTracks;
+
+	HTREEITEM hArtist = m_treeMusic.GetRootItem();
+	while (hArtist != NULL) {
+		HTREEITEM hAlbum = m_treeMusic.GetChildItem(hArtist);
+		while (hAlbum != NULL) {
+			HTREEITEM hTrack = m_treeMusic.GetChildItem(hAlbum);
+			while (hTrack != NULL) {
+				CString* pPath = reinterpret_cast<CString*>(m_treeMusic.GetItemData(hTrack));
+				if (pPath != nullptr && !pPath->IsEmpty()) {
+					allTracks.push_back(hTrack);
+				}
+				hTrack = m_treeMusic.GetNextSiblingItem(hTrack);
+			}
+			hAlbum = m_treeMusic.GetNextSiblingItem(hAlbum);
+		}
+		hArtist = m_treeMusic.GetNextSiblingItem(hArtist);
+	}
+
+	if (allTracks.empty()) return NULL;
+	if (allTracks.size() == 1) return allTracks[0];
+
+	static bool seeded = false;
+	if (!seeded) {
+		srand(static_cast<unsigned int>(GetTickCount()));
+		seeded = true;
+	}
+
+	// Zufälligen Track wählen (möglichst nicht direkt denselben Song zweimal hintereinander)
+	HTREEITEM hPick = NULL;
+	for (int tries = 0; tries < 5; ++tries) {
+		size_t idx = static_cast<size_t>(rand()) % allTracks.size();
+		hPick = allTracks[idx];
+		if (hPick != m_hPlayingItem) break;
+	}
+	return hPick;
+}
+
+
+
+
+void CLyricsPlayerDlg::OnCbnSelchangeComboPlayMode() {
+	if (!m_cmbPlayMode.GetSafeHwnd()) return;
+
+	int idx = m_cmbPlayMode.GetCurSel();
+	if (idx == CB_ERR) return;
+
+	CString modeStr;
+	m_cmbPlayMode.GetLBText(idx, modeStr);
+
+	if (modeStr.CompareNoCase(L"Shuffle") == 0) {
+		HTREEITEM hRandTrack = GetRandomTrackItemFromTree();
+		if (hRandTrack != NULL) {
+			HTREEITEM hAlb = m_treeMusic.GetParentItem(hRandTrack);
+			HTREEITEM hArt = (hAlb != NULL) ? m_treeMusic.GetParentItem(hAlb) : NULL;
+			if (hArt != NULL) m_treeMusic.Expand(hArt, TVE_EXPAND);
+			if (hAlb != NULL) m_treeMusic.Expand(hAlb, TVE_EXPAND);
+
+			m_treeMusic.EnsureVisible(hRandTrack);
+			m_treeMusic.SelectItem(hRandTrack); // Startet Wiedergabe, Cover & Lyrics sofort
+		}
+	}
+}
+
+
+
+CString CLyricsPlayerDlg::GetLastDbConfigIniPath() {
+	wchar_t exePath[MAX_PATH] = { 0 };
+	GetModuleFileName(NULL, exePath, MAX_PATH);
+	fs::path iniPath = fs::path(exePath).parent_path() / L"LyricsPlayer.ini";
+	return CString(iniPath.c_str());
+}
+
+CString CLyricsPlayerDlg::LoadLastDatabasePath() {
+	CString iniPath = GetLastDbConfigIniPath();
+	wchar_t savedDb[MAX_PATH] = { 0 };
+	GetPrivateProfileString(L"Database", L"LastDbPath", L"", savedDb, MAX_PATH, iniPath);
+
+	CString result = savedDb;
+	result.Trim();
+	if (!result.IsEmpty()) {
+		return result;
+	}
+
+	// Standard-Datenbank im Programmordner, falls noch keine andere gewählt wurde
+	wchar_t exePath[MAX_PATH] = { 0 };
+	GetModuleFileName(NULL, exePath, MAX_PATH);
+	fs::path defaultDb = fs::path(exePath).parent_path() / L"MusicLibrary.db";
+	return CString(defaultDb.c_str());
+}
+
+void CLyricsPlayerDlg::SaveLastDatabasePath(const CString& dbPath) {
+	CString iniPath = GetLastDbConfigIniPath();
+	WritePrivateProfileString(L"Database", L"LastDbPath", dbPath, iniPath);
+}
+
+
+void CLyricsPlayerDlg::OnBnClickedBtnOpenDb() {
+	if (m_pWorkerThread != nullptr) {
+		AfxMessageBox(L"Bitte warten, bis der laufende Scan- oder Ladevorgang abgeschlossen ist.", MB_ICONINFORMATION);
+		return;
+	}
+
+	// Aktuellen Datenbank-Ordner als Startverzeichnis für den Dialog nehmen
+	CString currentDbWide = FromUtf8(m_dbPathUtf8.c_str());
+	fs::path curDir = fs::path(currentDbWide.GetString()).parent_path();
+
+	// Wichtig: Kein OFN_FILEMUSTEXIST, damit auch ein neuer Datenbankname eingegeben werden kann!
+	CFileDialog fileDlg(
+		TRUE,
+		L"db",
+		NULL,
+		OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+		L"SQLite Datenbank (*.db)|*.db|Alle Dateien (*.*)|*.*||",
+		this
+		);
+	fileDlg.m_ofn.lpstrTitle = L"Musikdatenbank öffnen oder neu anlegen";
+	if (!curDir.empty()) {
+		fileDlg.m_ofn.lpstrInitialDir = curDir.c_str();
+	}
+
+	if (fileDlg.DoModal() != IDOK) {
+		return;
+	}
+
+	CString chosenPath = fileDlg.GetPathName();
+	chosenPath.Trim();
+	if (chosenPath.IsEmpty()) return;
+
+	// Sicherstellen, dass die Datei auf .db endet
+	fs::path pChosen(chosenPath.GetString());
+	if (!pChosen.has_extension()) {
+		pChosen.replace_extension(L".db");
+		chosenPath = pChosen.c_str();
+	}
+
+	std::error_code ec;
+	bool isExistingDb = (fs::exists(pChosen, ec) && fs::is_regular_file(pChosen, ec) && fs::file_size(pChosen, ec) > 0);
+
+	// 1. Laufende Wiedergabe stoppen & UI-Felder zurücksetzen
+	OnBnClickedBtnStop();
+	ClearId3Edits();
+	m_lyrics.clear();
+	m_listLyrics.ResetContent();
+	m_listLyrics.Invalidate(FALSE);
+	UpdateLrcEditorButtonStates();
+
+	// 2. TreeView komplett löschen
+	ClearTreeAndMemory();
+
+	// 3. Neue Datenbank aktiv setzen & für den nächsten Neustart merken
+	m_dbPathUtf8 = ToUtf8(chosenPath);
+	SaveLastDatabasePath(chosenPath);
+
+	// Tabellen (Tracks & Settings) sicherstellen (legt bei neuer .db eine leere Datenbank an)
+	InitDatabase();
+
+	if (isExistingDb) {
+		// Existierende Datenbank in den TreeView einlesen
+		if (GetDlgItem(IDC_BTN_OPEN_DB)) GetDlgItem(IDC_BTN_OPEN_DB)->EnableWindow(FALSE);
+		LoadTreeFromDatabase();
+	}
+	else {
+		// Neue, leere Datenbank -> TreeView bleibt leer, Statistik auf 0 aktualisieren
+		UpdateLibraryStats();
+		CString msg;
+		msg.Format(L"Neue Datenbank wurde angelegt:\n%s", chosenPath);
+		AfxMessageBox(msg, MB_ICONINFORMATION);
+	}
+}
+
+
+
+
+
+
+
+void CLyricsPlayerDlg::LoadIniAppearanceSettings() {
+	CString iniPath = GetLastDbConfigIniPath();
+
+	// 1. Transparenz (Default: 0.05f)
+	wchar_t alphaBuf[32] = { 0 };
+	GetPrivateProfileString(L"LyricsAppearance", L"WatermarkAlpha", L"0.05", alphaBuf, 32, iniPath);
+	float loadedAlpha = static_cast<float>(_wtof(alphaBuf));
+	if (loadedAlpha < 0.0f) loadedAlpha = 0.0f;
+	if (loadedAlpha > 1.0f) loadedAlpha = 1.0f;
+	m_watermarkAlpha = loadedAlpha;
+
+	// 2. Schriftart, Punktgröße, Bold & Italic aus INI laden
+	wchar_t fontBuf[LF_FACESIZE] = { 0 };
+	GetPrivateProfileString(L"LyricsAppearance", L"FontName", L"Segoe UI", fontBuf, LF_FACESIZE, iniPath);
+	CString loadedFont = fontBuf;
+	loadedFont.Trim();
+	if (!loadedFont.IsEmpty()) {
+		m_lyricsFontName = loadedFont;
+	}
+
+	int loadedSize = GetPrivateProfileInt(L"LyricsAppearance", L"FontSize", 11, iniPath);
+	if (loadedSize >= 6 && loadedSize <= 72) {
+		m_lyricsFontSize = loadedSize;
+	}
+
+	m_bLyricsBold = (GetPrivateProfileInt(L"LyricsAppearance", L"FontBold", 0, iniPath) != 0);
+	m_bLyricsItalic = (GetPrivateProfileInt(L"LyricsAppearance", L"FontItalic", 0, iniPath) != 0);
+
+	// 3. Online-Checkboxen aus INI laden (Default = 1 / gesetzt für alle vier)
+	bool useItunes = (GetPrivateProfileInt(L"OnlineSources", L"UseItunes", 1, iniPath) != 0);
+	bool useMusicBrainz = (GetPrivateProfileInt(L"OnlineSources", L"UseMusicBrainz", 1, iniPath) != 0);
+	bool useDeezer = (GetPrivateProfileInt(L"OnlineSources", L"UseDeezer", 1, iniPath) != 0);
+	bool useLrcGet = (GetPrivateProfileInt(L"OnlineSources", L"UseLrcGet", 1, iniPath) != 0);
+
+	if (m_chkItunes.GetSafeHwnd())      m_chkItunes.SetCheck(useItunes ? BST_CHECKED : BST_UNCHECKED);
+	if (m_chkMusicBrainz.GetSafeHwnd()) m_chkMusicBrainz.SetCheck(useMusicBrainz ? BST_CHECKED : BST_UNCHECKED);
+	if (m_chkDeezer.GetSafeHwnd())      m_chkDeezer.SetCheck(useDeezer ? BST_CHECKED : BST_UNCHECKED);
+	if (m_chkLrcGet.GetSafeHwnd())      m_chkLrcGet.SetCheck(useLrcGet ? BST_CHECKED : BST_UNCHECKED);
+
+	// 4. Slider-Bereich (0..255) und aktuelle Position setzen + ListBox aktualisieren
+	if (m_sliderWatermarkAlpha.GetSafeHwnd()) {
+		m_sliderWatermarkAlpha.SetRange(0, 255);
+		int sliderPos = static_cast<int>(m_watermarkAlpha * 255.0f + 0.5f);
+		m_sliderWatermarkAlpha.SetPos(sliderPos);
+	}
+	m_listLyrics.SetWatermarkAlpha(m_watermarkAlpha);
+}
+
+void CLyricsPlayerDlg::SaveIniAppearanceSettings() {
+	CString iniPath = GetLastDbConfigIniPath();
+
+	CString alphaStr, sizeStr;
+	alphaStr.Format(L"%.4f", m_watermarkAlpha);
+	sizeStr.Format(L"%d", m_lyricsFontSize);
+
+	WritePrivateProfileString(L"LyricsAppearance", L"WatermarkAlpha", alphaStr, iniPath);
+	WritePrivateProfileString(L"LyricsAppearance", L"FontName", m_lyricsFontName, iniPath);
+	WritePrivateProfileString(L"LyricsAppearance", L"FontSize", sizeStr, iniPath);
+	WritePrivateProfileString(L"LyricsAppearance", L"FontBold", m_bLyricsBold ? L"1" : L"0", iniPath);
+	WritePrivateProfileString(L"LyricsAppearance", L"FontItalic", m_bLyricsItalic ? L"1" : L"0", iniPath);
+
+	// Online-Checkboxen ebenfalls in der INI speichern
+	if (m_chkItunes.GetSafeHwnd()) {
+		WritePrivateProfileString(L"OnlineSources", L"UseItunes", (m_chkItunes.GetCheck() == BST_CHECKED) ? L"1" : L"0", iniPath);
+	}
+	if (m_chkMusicBrainz.GetSafeHwnd()) {
+		WritePrivateProfileString(L"OnlineSources", L"UseMusicBrainz", (m_chkMusicBrainz.GetCheck() == BST_CHECKED) ? L"1" : L"0", iniPath);
+	}
+	if (m_chkDeezer.GetSafeHwnd()) {
+		WritePrivateProfileString(L"OnlineSources", L"UseDeezer", (m_chkDeezer.GetCheck() == BST_CHECKED) ? L"1" : L"0", iniPath);
+	}
+	if (m_chkLrcGet.GetSafeHwnd()) {
+		WritePrivateProfileString(L"OnlineSources", L"UseLrcGet", (m_chkLrcGet.GetCheck() == BST_CHECKED) ? L"1" : L"0", iniPath);
+	}
+}
+
+
+
+
+
+// Handler:
+LRESULT CLyricsPlayerDlg::OnNetActivity(WPARAM wParam, LPARAM lParam) {
+	if (wParam == 1) {
+		NotifyDownloadStarted();
+	}
+	else {
+		NotifyDownloadFinished();
+	}
+	return 0;
+}
+
+
+
+// Implementierung:
+void CLyricsPlayerDlg::OnClose() {
+	if (m_isDbWriting) {
+		AfxMessageBox(L"Datenbank Prozess am laufen! Bitte warten Sie bis das vollständig ist.", MB_ICONWARNING);
+		return;
+	}
+
+	// Falls nur das Einlesen der DB läuft -> Thread sauber stoppen und Schließen erlauben
+	if (m_pWorkerThread != nullptr) {
+		m_bCancelThread = true;
+		m_eventBatchDone.SetEvent();
+	}
+	CDialogEx::OnClose();
+}
+
+void CLyricsPlayerDlg::OnCancel() {
+	if (m_isDbWriting) {
+		AfxMessageBox(L"Datenbank Prozess am laufen! Bitte warten Sie bis das vollständig ist.", MB_ICONWARNING);
+		return;
+	}
+
+	if (m_pWorkerThread != nullptr) {
+		m_bCancelThread = true;
+		m_eventBatchDone.SetEvent();
+	}
+	CDialogEx::OnCancel();
+}
+
+
+void CLyricsPlayerDlg::OnBnClickedOnlineSourceCheck() {
+	SaveIniAppearanceSettings();
+}
+
+
+void CLyricsPlayerDlg::CancelDatabaseLoad() {
+	m_bCancelThread = true;
+	m_eventBatchDone.SetEvent();
 }

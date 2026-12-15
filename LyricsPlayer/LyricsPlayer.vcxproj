@@ -218,12 +218,17 @@
     <ResourceCompile Include="LyricsPlayer.rc" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="res\gif1.bin" />
     <None Include="res\LyricsPlayer.rc2" />
   </ItemGroup>
   <ItemGroup>
     <Image Include="res\bitmap1.bmp" />
     <Image Include="res\buch.bmp" />
     <Image Include="res\download.gif" />
+    <Image Include="res\download2.gif" />
+    <Image Include="res\download3.gif" />
+    <Image Include="res\download4.gif" />
+    <Image Include="res\download5.gif" />
     <Image Include="res\LyricsPlayer.ico" />
     <Image Include="res\note.bmp" />
     <Image Include="res\note.ico" />

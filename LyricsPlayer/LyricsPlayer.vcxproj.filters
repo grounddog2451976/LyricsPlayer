@@ -75,6 +75,9 @@
     <None Include="res\LyricsPlayer.rc2">
       <Filter>Resource Files</Filter>
     </None>
+    <None Include="res\gif1.bin">
+      <Filter>Resource Files</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <Image Include="res\LyricsPlayer.ico">
@@ -120,6 +123,18 @@
       <Filter>Resource Files</Filter>
     </Image>
     <Image Include="res\download.gif">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="res\download2.gif">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="res\download3.gif">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="res\download4.gif">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="res\download5.gif">
       <Filter>Resource Files</Filter>
     </Image>
   </ItemGroup>

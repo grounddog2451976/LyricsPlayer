@@ -44,6 +44,9 @@ constexpr COLORREF COLOR_MARQUEE_TEXT = RGB(220, 0, 0);     // Fette rote Schrif
 
 constexpr COLORREF COLOR_TEXT_LYRIC_ACTIVE = RGB(0, 70, 210); // Blau für die aktuell gesungene Zeile
 
+constexpr float ALPHA_LYRICS_WATERMARK = 0.05f; // Transparenz des Buch-Wasserzeichens (0.0f - 1.0f)
+
+
 
 struct IMFMediaSession;
 struct IMFMediaSource;
@@ -61,6 +64,7 @@ struct IMFTopology;
 #define WM_USER_SCAN_PROGRESS (WM_USER + 103) // wParam = current, lParam = total
 #define WM_USER_COVER_LOADED  (WM_USER + 110)
 #define WM_USER_LYRICS_LOADED (WM_USER + 111)
+#define WM_USER_NET_ACTIVITY (WM_USER + 112)
 
 #define ID_MENU_DELETE_COVER 32771
 #define ID_MENU_LOAD_COVER   32772
@@ -164,14 +168,7 @@ public:
 #ifdef AFX_DESIGN_TIME
 	enum { IDD = IDD_LYRICSPLAYER_DIALOG };
 #endif
-
-
-
-
-
-
-
-
+	
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
 	virtual BOOL PreTranslateMessage(MSG* pMsg);
@@ -225,9 +222,25 @@ protected:
 	afx_msg void OnBnClickedBtnClearTimestamps();
 	afx_msg LRESULT OnCoverLoaded(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnLyricsLoaded(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnCbnSelchangeComboLyricsFont();
+	afx_msg void OnCbnSelchangeComboLyricsSize();
+	afx_msg void OnBnClickedChkLyricsBold();
+	afx_msg void OnBnClickedChkLyricsItalic();
+	afx_msg void OnCbnSelchangeComboPlayMode();
+	afx_msg void OnBnClickedBtnOpenDb();
+	afx_msg LRESULT OnNetActivity(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnClose();
+	afx_msg void OnBnClickedOnlineSourceCheck();
+
 	DECLARE_MESSAGE_MAP()
 
+public:
+	void CancelDatabaseLoad();
+	volatile bool m_bCancelThread;
 private:
+	bool m_isDbWriting;
+
+
 	CButton m_chkItunes;
 	CButton m_chkMusicBrainz;
 	CButton m_chkDeezer;
@@ -245,6 +258,37 @@ private:
 	double  m_dodecaAngleX;
 	double  m_dodecaAngleY;
 	double  m_dodecaAngleZ;
+
+	CComboBox m_cmbLyricsFont;
+	CComboBox m_cmbLyricsSize;
+	CButton   m_chkLyricsBold;
+	CButton   m_chkLyricsItalic;
+
+	CString m_lyricsFontName;
+	int     m_lyricsFontSize;
+	bool    m_bLyricsBold;
+	bool    m_bLyricsItalic;
+
+	CComboBox m_cmbPlayMode;
+	bool      m_bRepeatOnceUsed;
+
+	CSliderCtrl m_sliderWatermarkAlpha;
+	float       m_watermarkAlpha;
+
+	void LoadIniAppearanceSettings();
+	void SaveIniAppearanceSettings();
+
+	HTREEITEM GetRandomTrackItemFromTree();
+
+	CString GetLastDbConfigIniPath();
+	CString LoadLastDatabasePath();
+	void    SaveLastDatabasePath(const CString& dbPath);
+
+	virtual void OnCancel() override;
+
+	void PopulateLyricsFontControls();
+	void ApplyAndSaveLyricsFont();
+
 
 	void DrawRotatingDodecahedron(CDC& dc, const CRect& rect);
 	CStatic m_picMarquee;
@@ -348,6 +392,7 @@ private:
 	UINT m_spinnerFrameCount;
 	UINT m_spinnerCurrentFrame;
 	volatile long m_activeDownloadCount;
+	ULONGLONG m_spinnerMinEndTime;
 
 	void LoadAnimatedSpinnerGif(UINT nResourceID);
 	void DrawSpinnerFrame(CDC& dc, const CRect& rect);
@@ -423,7 +468,7 @@ private:
 	// Unter private: ergänzen:
 	CScanProgressDlg* m_pScanDlg;
 	CWinThread* m_pWorkerThread;
-	volatile bool m_bCancelThread;
+
 
 	// Zustand für das Live-Befüllen im UI-Thread
 //	CString m_liveLastArtist;
