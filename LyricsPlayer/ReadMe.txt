@@ -1,68 +1,113 @@
-﻿================================================================================
-    MICROSOFT FOUNDATION CLASS-BIBLIOTHEK: LyricsPlayer-Projektübersicht
-===============================================================================
-
-Diese LyricsPlayer-Anwendung wurde vom Anwendungs-Assistenten für Sie erstellt. Diese Anwendung zeigt nicht nur die Grundlagen der Verwendung von Microsoft Foundation Classes, sondern dient auch als Ausgangspunkt für das Schreiben Ihrer Anwendung.
-
-Diese Datei bietet eine Übersicht über den Inhalt der einzelnen Dateien, aus
-denen Ihre LyricsPlayer-Anwendung besteht.
-
-LyricsPlayer.vcxproj
-    Dies ist die Hauptprojektdatei für VC++-Projekte, die mit dem Anwendungs-Assistenten generiert werden. Sie enthält Informationen über die Version von Visual C++, mit der die Datei generiert wurde, sowie über die Plattformen, Konfigurationen und Projektfunktionen, die im Anwendungs-Assistenten ausgewählt wurden.
-
-LyricsPlayer.vcxproj.filters
-    Dies ist die Filterdatei für VC++-Projekte, die mithilfe eines Anwendungs-Assistenten erstellt werden. Sie enthält Informationen über die Zuordnung zwischen den Dateien im Projekt und den Filtern. Diese Zuordnung wird in der IDE zur Darstellung der Gruppierung von Dateien mit ähnlichen Erweiterungen unter einem bestimmten Knoten verwendet (z. B. sind CPP-Dateien dem Filter "Quelldateien" zugeordnet).
-
-LyricsPlayer.h
-    Dies ist die Hauptheaderdatei für die Anwendung.
-    Sie enthält andere projektspezifische Header (einschließlich Resource.h) und deklariert die CLyricsPlayerApp-Anwendungsklasse.
-
-LyricsPlayer.cpp
-    Dies ist die wichtigste Anwendungsquelldatei, die die Anwendungsklasse CLyricsPlayerApp enthält.
-
-LyricsPlayer.rc
-    Dies ist eine Auflistung aller vom Programm verwendeten Microsoft Windows-Ressourcen. Sie enthält die Symbole, Bitmaps und Cursor, die im Unterverzeichnis "RES" gespeichert werden. Diese Datei kann direkt in Microsoft Visual C++ bearbeitet werden. Ihre Projektressourcen befinden sich in 1031.
-
-res\LyricsPlayer.ico
-    Dies ist eine Symboldatei, die als Anwendungssymbol verwendet wird. Dieses Symbol ist in der Hauptressourcendatei LyricsPlayer.rc enthalten.
-
-res\LyricsPlayer.rc2
-    Diese Datei enthält Ressourcen, die nicht von Microsoft Visual C++ bearbeitet werden. Sie sollten alle Ressourcen, die nicht mit dem Ressourcen-Editor bearbeitet werden können, in dieser Datei platzieren.
-
-
-/////////////////////////////////////////////////////////////////////////////
-
-Der Anwendungs-Assistent erstellt eine Dialogfeldklasse:
-
-LyricsPlayerDlg.h, LyricsPlayerDlg.cpp - das Dialogfeld
-    Diese Dateien enthalten Ihre CLyricsPlayerDlg-Klasse. Diese Klasse definiert das Verhalten des Hauptdialogfelds der Anwendung. Die Vorlage für das Dialogfeld befindet sich in LyricsPlayer.rc und kann in Microsoft Visual C++ bearbeitet werden.
-
-/////////////////////////////////////////////////////////////////////////////
-
-Andere Funktionen:
-
-ActiveX-Steuerelemente
-    Die Anwendung bietet Unterstützung für ActiveX-Steuerelemente.
-
-/////////////////////////////////////////////////////////////////////////////
-
-Andere Standarddateien:
-
-StdAfx.h, StdAfx.cpp
-    Mit diesen Dateien werden eine vorkompilierte Headerdatei (PCH) mit dem Namen LyricsPlayer.pch und eine vorkompilierte Typendatei mit dem Namen StdAfx.obj erstellt.
-
-Resource.h
-    Dies ist die Standardheaderdatei, die neue Ressourcen-IDs definiert. Die Datei wird mit Microsoft Visual C++ gelesen und aktualisiert.
-
-LyricsPlayer.manifest
-	Anwendungsmanifestdateien werden von Windows XP verwendet, um die Abhängigkeit einer Anwendung von bestimmten Versionen paralleler Assemblys zu beschreiben. Das Ladeprogramm verwendet diese Informationen, um die entsprechende Assembly aus dem Assemblycache oder privat von der Anwendung zu laden. Das Anwendungsmanifest kann zur Neuverteilung als externe .manifest-Datei einbezogen werden, die im selben Ordner wie die ausführbare Datei der Anwendung installiert ist, oder sie wird der ausführbaren Datei in Form einer Ressource hinzugefügt.
-/////////////////////////////////////////////////////////////////////////////
-
-Weitere Hinweise:
-
-Der Anwendungs-Assistent weist Sie mit "TODO:"-Kommentaren auf Teile des Quellcodes hin, die Sie ergänzen oder anpassen sollten.
-
-Wenn Ihre Anwendung MFC in einer gemeinsam genutzten DLL verwendet, müssen die MFC-DLLs mitverteilt werden. Wenn Ihre Anwendung eine andere Sprache als Systemsprache verwendet, müssen auch die entsprechende mfc110XXX.DLL für die lokalisierten Ressourcen mitverteilt werden.
-Weitere Informationen zu diesen beiden Themen finden Sie im Abschnitt zur Neuverteilung von Visual C++-Anwendungen in der MSDN-Dokumentation.
-
-/////////////////////////////////////////////////////////////////////////////
+# LyricsPlayer (MFC / Win32 Edition)
+**LyricsPlayer** ist eine native Windows-Desktop-Anwendung in C++17 (MFC / Win32) zur Verwaltung, Wiedergabe und Tag- sowie Songtext-Bearbeitung lokaler Musiksammlungen.
+---
+## Inhaltsverzeichnis
+1. [Funktionsumfang](#funktionsumfang)
+2. [Architektur & Technologie-Stack](#architektur--technologie-stack)
+3. [Projektstruktur](#projektstruktur)
+4. [Systemvoraussetzungen & Build-Anleitung](#systemvoraussetzungen--build-anleitung)
+5. [Konfiguration (`LyricsPlayer.ini`)](#konfiguration-lyricsplayerini)
+6. [Datenbankschema (SQLite3)](#datenbankschema-sqlite3)
+7. [Bedienung & Tastenkürzel](#bedienung--tastenkürzel)
+---
+## Funktionsumfang
+### Musikbibliothek & Datenbankverwaltung
+* **Multi-Format-Scanner:** Rekursives Einlesen von **MP3**, **FLAC**, **OGG**, **M4A** und **MP4** inklusive Unterstützung für physische Ordner und virtuelle Windows-Bibliotheken (`IShellLibrary`).
+* **Echtzeit-Suche & Baumansicht:** Hierarchische Darstellung nach *Interpret → Album → Titel* (`CTreeCtrl`) mit sofortiger Filterung und Live-Statistik.
+* **Multi-Datenbank-fähig:** Beliebige `.db`-Dateien können geöffnet, neu angelegt, aktualisiert oder geleert werden.
+* **Kontextmenü-Aktionen:**
+* Datei im Windows-Explorer markieren (`/select`)
+* Album-Cover laden, löschen oder direkt in Audiodateien einbetten
+* Songtexte (`.lrc`) gezielt nachladen
+* **M3U-Playlists** generieren
+* **PDF-Songbooks** (Liedtexte) exportieren
+### Audio-Player & Visualisierung
+* **Wiedergabe-Modi:** *Normal*, *Repeat*, *Repeat 1x* und *Shuffle*.
+* **Visuelle Elemente (GDI+):**
+* **Lyrics-Ansicht (`CWatermarkListBox`):** Owner-Drawn-Listbox mit konfigurierbarem Pergament-Wasserzeichen (stufenlose Alpha-Transparenz `0–255`), frei wählbarer Schriftart/Größe und automatischer Hervorhebung der aktuellen Textzeile.
+* **Wellenform-Anzeige:** Darstellung der Audio-Wellenform mit Klick-Navigation.
+* **Animierter Marquee-Lauftext & 3D-Dodekaeder:** Kontinuierliche Titelanzeige und rotierendes 3D-Wireframe-Objekt.
+* **Cover-Vorschau (`CCoverPreviewDlg`):** Zentriertes Vollbild-/Detailfenster beim Anklicken des Album-Covers.
+### Metadaten- & LRC-Karaoke-Editor
+* **Tag-Editor:** Direktes Lesen und Schreiben von **ID3v2.3 / ID3v2.4** (MP3), **Vorbis Comments** (FLAC, OGG) und **iTunes-Atoms** (M4A/MP4) für *Titel, Interpret, Album, Genre, Komponist, Track #* und *Jahr* (inkl. Batch-Bearbeitung auf Album-Ebene).
+* **LRC-Zeitstempel-Editor:** Live-Synchronisation von Songtexten während der Wiedergabe per Button oder **Leertaste** (`[mm:ss.xx]`), Löschen einzelner/aller Zeitstempel und Speichern als `.lrc`-Datei.
+* **Automatische Online-Vervollständigung:** Hintergrund-Abfrage fehlender Cover (`cover.jpg` / `Folder.jpg`) und synchronisierter Lyrics über **iTunes**, **MusicBrainz**, **Deezer** und **LRCGet / LRCLIB**.
+### Integrierter Audio-Recorder (`CRecordAudioDlg`)
+* Auswahl des Aufnahmegeräts, Live-Pegel-/Wellenform-Darstellung, Pause/Fortsetzen sowie Export als **WAV** (unkomprimiertes PCM) oder **MP3**.
+---
+## Architektur & Technologie-Stack
+| Komponente | Technologie |
+| :--- | :--- |
+| **Sprache** | C++17 (MSVC) |
+| **UI-Framework** | Microsoft Foundation Classes (MFC) & Win32 API |
+| **Grafik & Rendering** | GDI+ (`Gdiplus::Graphics`, `ColorMatrix`, Owner-Drawn Controls) |
+| **Datenbank** | SQLite3 (eingebettet über `sqlite3.c` / `sqlite3.h`) |
+| **Netzwerk** | WinHTTP / WinINet für REST-API-Abfragen & Cover-Downloads |
+| **Multithreading** | `AfxBeginThread` mit synchronisierten `WM_USER_*`-Nachrichten |
+---
+## Projektstruktur
+```text
+LyricsPlayer/
+├── LyricsPlayer.sln            # Visual Studio Projektmappe
+├── LyricsPlayer/
+│   ├── LyricsPlayer.vcxproj    # Projektkonfiguration (Win32 / x64)
+│   ├── stdafx.h / stdafx.cpp   # Vorkompilierte Header & GDI+/STL-Includes
+│   ├── resource.h              # Dialog-, Control- und Menü-IDs
+│   ├── LyricsPlayer.rc         # Win32-Ressourcen (Dialoge, Icons, Bitmaps)
+│   ├── LyricsPlayer.h / .cpp   # CWinApp-Einstiegspunkt & GDI+-Initialisierung
+│   ├── LyricsPlayerDlg.h / .cpp# Hauptdialog, Player-Logik, Tag- & LRC-Editor
+│   ├── AudioLibraryCore.h/.cpp # Datenbank-Zugriff, Tag-Parser & Online-APIs
+│   ├── CoverPreviewDlg.h / .cpp# Modales Cover-Vorschaufenster
+│   ├── RecordAudioDlg.h / .cpp # Integrierter Audio-Recorder (WAV/MP3)
+│   ├── sqlite3.h / sqlite3.c   # Eingebettete SQLite3-Datenbank-Engine
+│   └── res/                    # Icons (vinyl.ico, play.ico, save.ico, ...)
+```
+---
+## Systemvoraussetzungen & Build-Anleitung
+### Voraussetzungen
+* **Betriebssystem:** Windows 10 oder Windows 11 (x64 empfohlen)
+* **IDE:** Visual Studio 2019 / 2022 / 2026 mit installierter Komponente **„C++ MFC für die neuesten Buildtools“**
+* **C++-Standard:** ISO C++17 (`/std:c++17`)
+### Kompilieren in Visual Studio
+1. `LyricsPlayer.sln` in Visual Studio öffnen.
+2. In der Symbolleiste **Release** und **x64** auswählen.
+3. Unter *Projekteigenschaften → C/C++ → Präprozessor* sicherstellen, dass `_SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING` gesetzt ist (und `QT_LIBRARY` **nicht** definiert ist).
+4. Projektmappe über **Erstellen → Projektmappe erstellen** (`Strg + Umschalt + B`) kompilieren.
+5. Die fertige Anwendung liegt anschließend unter `x64\Release\LyricsPlayer.exe`.
+---
+## Konfiguration (`LyricsPlayer.ini`)
+Beim ersten Start legt die Anwendung automatisch eine portable `LyricsPlayer.ini` im aktuellen Arbeitsverzeichnis an:
+```ini
+[Database]
+LastDbPath=MusicLibrary.db
+[Audio]
+Volume=50
+[OnlineSources]
+UseItunes=1
+UseMusicBrainz=1
+UseDeezer=1
+UseLrcGet=1
+[LyricsAppearance]
+WatermarkAlpha=0.1294
+FontName=Georgia
+FontSize=11
+FontBold=0
+FontItalic=0
+```
+---
+## Datenbankschema (SQLite3)
+```sql
+CREATE TABLE IF NOT EXISTS Tracks (
+Id INTEGER PRIMARY KEY AUTOINCREMENT,
+Artist TEXT NOT NULL,
+Album TEXT NOT NULL,
+Title TEXT NOT NULL,
+FilePath TEXT UNIQUE NOT NULL
+);
+```
+---
+## Bedienung & Tastenkürzel
+* **Leertaste (während Wiedergabe):** Setzt einen neuen Zeitstempel (`[mm:ss.xx]`) in der aktuell markierten Lyrics-Zeile und springt zur nächsten Zeile.
+* **Klick auf Cover-Bild:** Öffnet die vergrößerte Cover-Vorschau (`CCoverPreviewDlg`).
+* **Rechtsklick im Musikbaum:** Öffnet das Kontextmenü für Interpret, Album oder Einzeltitel (Cover verwalten, Lyrics laden, M3U/PDF erstellen, Explorer öffnen).
+* **Schieberegler unten rechts:** Steuert die Transparenz des Hintergrund-Wasserzeichens in der Lyrics-Anzeige in Echtzeit.
