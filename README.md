@@ -1,82 +1,114 @@
-# LyricsPlayer (MFC / Win32 Edition)
-**LyricsPlayer** ist eine native Windows-Desktop-Anwendung in C++17 (MFC / Win32) zur Verwaltung, Wiedergabe und Tag- sowie Songtext-Bearbeitung lokaler Musiksammlungen.
+# LyricsPlayer (Qt 6 Cross-Platform Edition)
+**LyricsPlayer** ist eine plattformübergreifende C++17-Desktop-Anwendung auf Basis von **Qt 6** und **CMake** zur Verwaltung, Wiedergabe und Tag- sowie Songtext-Bearbeitung lokaler Musiksammlungen unter **Windows, Linux und macOS**.
 ---
 ## Inhaltsverzeichnis
 1. [Funktionsumfang](#funktionsumfang)
 2. [Architektur & Technologie-Stack](#architektur--technologie-stack)
 3. [Projektstruktur](#projektstruktur)
 4. [Systemvoraussetzungen & Build-Anleitung](#systemvoraussetzungen--build-anleitung)
-5. [Konfiguration (`LyricsPlayer.ini`)](#konfiguration-lyricsplayerini)
-6. [Datenbankschema (SQLite3)](#datenbankschema-sqlite3)
-7. [Bedienung & Tastenkürzel](#bedienung--tastenkürzel)
+5. [Windows-Setup erstellen (Inno Setup)](#windows-setup-erstellen-inno-setup)
+6. [Konfiguration (`LyricsPlayer.ini`)](#konfiguration-lyricsplayerini)
+7. [Datenbankschema (SQLite3)](#datenbankschema-sqlite3)
+8. [Bedienung & Tastenkürzel](#bedienung--tastenkürzel)
 ---
 ## Funktionsumfang
-### Musikbibliothek & Datenbankverwaltung
-* **Multi-Format-Scanner:** Rekursives Einlesen von **MP3**, **FLAC**, **OGG**, **M4A** und **MP4** inklusive Unterstützung für physische Ordner und virtuelle Windows-Bibliotheken (`IShellLibrary`).
-* **Echtzeit-Suche & Baumansicht:** Hierarchische Darstellung nach *Interpret → Album → Titel* (`CTreeCtrl`) mit sofortiger Filterung und Live-Statistik.
-* **Multi-Datenbank-fähig:** Beliebige `.db`-Dateien können geöffnet, neu angelegt, aktualisiert oder geleert werden.
-* **Kontextmenü-Aktionen:**
-* Datei im Windows-Explorer markieren (`/select`)
+### Musikbibliothek & Hochgeschwindigkeits-Scanner
+* **Multi-Format-Unterstützung:** Rekursives Einlesen und Abspielen von **MP3**, **FLAC**, **OGG**, **M4A** und **MP4**.
+* **Asynchroner Hintergrund-Scan (`QtConcurrent`):** Durchsucht Verzeichnisse ohne Blockieren der Benutzeroberfläche, unterstützt sofortiges Abbrechen und schreibt Metadaten in **500er-SQLite-Transaktionspaketen** für konstant hohe Geschwindigkeit.
+* **Echtzeit-Suche & Baumansicht:** Hierarchische Darstellung nach *Interpret → Album → Titel* (`QTreeWidget`) auf pergamentfarbenem Hintergrund mit Live-Filterung und Statistik-Anzeige.
+* **Plattformübergreifendes Kontextmenü:**
+* Datei im nativen Dateimanager markieren (**Windows Explorer** `/select`, **macOS Finder** `open -R`, **Linux-Dateimanager** über `QDesktopServices`)
 * Album-Cover laden, löschen oder direkt in Audiodateien einbetten
 * Songtexte (`.lrc`) gezielt nachladen
-* **M3U-Playlists** generieren
-* **PDF-Songbooks** (Liedtexte) exportieren
-### Audio-Player & Visualisierung
+* **M3U-Playlists** generieren & **PDF-Songbooks** exportieren
+### Audio-Player & Benutzerdefinierte Qt-Widgets (`QPainter`)
 * **Wiedergabe-Modi:** *Normal*, *Repeat*, *Repeat 1x* und *Shuffle*.
-* **Visuelle Elemente (GDI+):**
-* **Lyrics-Ansicht (`CWatermarkListBox`):** Owner-Drawn-Listbox mit konfigurierbarem Pergament-Wasserzeichen (stufenlose Alpha-Transparenz `0–255`), frei wählbarer Schriftart/Größe und automatischer Hervorhebung der aktuellen Textzeile.
-* **Wellenform-Anzeige:** Darstellung der Audio-Wellenform mit Klick-Navigation.
-* **Animierter Marquee-Lauftext & 3D-Dodekaeder:** Kontinuierliche Titelanzeige und rotierendes 3D-Wireframe-Objekt.
-* **Cover-Vorschau (`CCoverPreviewDlg`):** Zentriertes Vollbild-/Detailfenster beim Anklicken des Album-Covers.
+* **Custom Widgets:**
+* **Lyrics-Ansicht (`CWatermarkListWidget` + `CLyricsItemDelegate`):** Darstellung mit stufenlos regulierbarem Pergament-Wasserzeichen (`0–255`), frei wählbarer Schriftart/Größe/Stil sowie linksbündigen Zeitstempeln neben zentriertem Liedtext.
+* **Wellenform-Anzeige (`CWaveformWidget`):** Visualisierung der Audio-Wellenform mit Klick-Navigation.
+* **Marquee-Lauftext (`CMarqueeWidget`) & 3D-Dodekaeder (`CDodecaWidget`):** Kontinuierlich scrollende Titelanzeige und rotierendes rotes 3D-Drahtgittermodell (`RGB(255, 0, 0)`).
+* **Cover-Vorschau (`CCoverPreviewDlg`):** Vergrößertes Detailfenster beim Anklicken des Album-Covers.
+* **Sofort-Tooltips (`CInstantToolTipStyle`):** Zeigt Hilfetexte ohne Verzögerung (`0 ms`) auf sämtlichen Bedienelementen – inklusive ComboBoxen, Checkboxen und deaktivierten Schaltflächen.
 ### Metadaten- & LRC-Karaoke-Editor
-* **Tag-Editor:** Direktes Lesen und Schreiben von **ID3v2.3 / ID3v2.4** (MP3), **Vorbis Comments** (FLAC, OGG) und **iTunes-Atoms** (M4A/MP4) für *Titel, Interpret, Album, Genre, Komponist, Track #* und *Jahr* (inkl. Batch-Bearbeitung auf Album-Ebene).
+* **Tag-Editor:** Direktes Lesen und Schreiben von **ID3v2.3 / ID3v2.4** (MP3), **Vorbis Comments** (FLAC, OGG) und **iTunes-Atoms** (M4A/MP4) für *Titel, Interpret, Album, Genre, Komponist, Track #* und *Jahr*. Der Speicher-Button aktiviert sich automatisch erst bei tatsächlichen Änderungen.
 * **LRC-Zeitstempel-Editor:** Live-Synchronisation von Songtexten während der Wiedergabe per Button oder **Leertaste** (`[mm:ss.xx]`), Löschen einzelner/aller Zeitstempel und Speichern als `.lrc`-Datei.
-* **Automatische Online-Vervollständigung:** Hintergrund-Abfrage fehlender Cover (`cover.jpg` / `Folder.jpg`) und synchronisierter Lyrics über **iTunes**, **MusicBrainz**, **Deezer** und **LRCGet / LRCLIB**.
+* **Online-Metadaten & Cover-Abruf:** Hintergrund-Abfrage fehlender Cover (`cover.jpg` / `Folder.jpg`) und synchronisierter Lyrics über **iTunes**, **MusicBrainz**, **Deezer** und **LRCGet / LRCLIB**.
 ### Integrierter Audio-Recorder (`CRecordAudioDlg`)
-* Auswahl des Aufnahmegeräts, Live-Pegel-/Wellenform-Darstellung, Pause/Fortsetzen sowie Export als **WAV** (unkomprimiertes PCM) oder **MP3**.
+* Automatische Anpassung an unterstützte Hardware-Audioformate (`QMediaDevices` / `QAudioSource`), Live-Wellenform-Anzeige, Pause/Fortsetzen sowie Export als **WAV** (unkomprimiertes PCM) oder **MP3**.
+* **Automatischer FFmpeg-Downloader:** Sucht beim MP3-Export im konfigurierten `FFmpeg/DownloadDir`, im Arbeitsverzeichnis, im Programmordner und im System-`PATH`. Fehlt FFmpeg, wird das passende Paket heruntergeladen, entpackt und direkt zur Konvertierung genutzt.
 ---
 ## Architektur & Technologie-Stack
 | Komponente | Technologie |
 | :--- | :--- |
-| **Sprache** | C++17 (MSVC) |
-| **UI-Framework** | Microsoft Foundation Classes (MFC) & Win32 API |
-| **Grafik & Rendering** | GDI+ (`Gdiplus::Graphics`, `ColorMatrix`, Owner-Drawn Controls) |
-| **Datenbank** | SQLite3 (eingebettet über `sqlite3.c` / `sqlite3.h`) |
-| **Netzwerk** | WinHTTP / WinINet für REST-API-Abfragen & Cover-Downloads |
-| **Multithreading** | `AfxBeginThread` mit synchronisierten `WM_USER_*`-Nachrichten |
+| **Sprache** | C++17 |
+| **Framework** | Qt 6 (`Widgets`, `Multimedia`, `Network`, `Concurrent`) |
+| **Build-System** | CMake (≥ 3.16) mit `AUTOMOC`, `AUTORCC`, `AUTOUIC` |
+| **Grafik & Rendering** | `QPainter`, `QStyledItemDelegate`, `QProxyStyle` |
+| **Datenbank** | SQLite3 (eingebettet über `sqlite3.c` / `sqlite3.h`, WAL-Modus) |
+| **Multithreading** | `QtConcurrent::run` + `std::atomic` + `QTimer`-UI-Synchronisation |
 ---
 ## Projektstruktur
 ```text
 LyricsPlayer/
-├── LyricsPlayer.sln            # Visual Studio Projektmappe
-├── LyricsPlayer/
-│   ├── LyricsPlayer.vcxproj    # Projektkonfiguration (Win32 / x64)
-│   ├── stdafx.h / stdafx.cpp   # Vorkompilierte Header & GDI+/STL-Includes
-│   ├── resource.h              # Dialog-, Control- und Menü-IDs
-│   ├── LyricsPlayer.rc         # Win32-Ressourcen (Dialoge, Icons, Bitmaps)
-│   ├── LyricsPlayer.h / .cpp   # CWinApp-Einstiegspunkt & GDI+-Initialisierung
-│   ├── LyricsPlayerDlg.h / .cpp# Hauptdialog, Player-Logik, Tag- & LRC-Editor
-│   ├── AudioLibraryCore.h/.cpp # Datenbank-Zugriff, Tag-Parser & Online-APIs
-│   ├── CoverPreviewDlg.h / .cpp# Modales Cover-Vorschaufenster
-│   ├── RecordAudioDlg.h / .cpp # Integrierter Audio-Recorder (WAV/MP3)
-│   ├── sqlite3.h / sqlite3.c   # Eingebettete SQLite3-Datenbank-Engine
-│   └── res/                    # Icons (vinyl.ico, play.ico, save.ico, ...)
+├── CMakeLists.txt              # Plattformübergreifende CMake-Konfiguration
+├── LyricsPlayerSetup.iss       # Inno-Setup-Skript für den Windows-Installer
+└── LyricsPlayer/
+├── main.cpp                # QApplication-Einstiegspunkt & Programm-Icon
+├── LyricsPlayer.qrc        # Eingebettete Qt-Ressourcen (Icons, Wasserzeichen)
+├── app_icon.rc             # Windows-Explorer-Icon (res/vinyl.ico)
+├── PlatformCompat.h        # Plattformübergreifende Typ- & String-Definitionen
+├── AudioLibraryCore.h/.cpp # SQLite-Backend, Tag-Parser & Online-APIs
+├── ExtraDialogs.h / .cpp   # Cover-Vorschau, Track-Info & PDF/M3U-Helfer
+├── RecordAudioDlg.h / .cpp # Audio-Recorder (WAV/MP3) inkl. FFmpeg-Downloader
+├── LyricsPlayerDlg.h / .cpp# Hauptfenster, Player, Custom Widgets & Editoren
+├── sqlite3.h / sqlite3.c   # Eingebettete SQLite3-Datenbank-Engine
+└── res/                    # Icons & Grafiken (vinyl.ico, play.ico, save.ico, ...)
 ```
 ---
 ## Systemvoraussetzungen & Build-Anleitung
 ### Voraussetzungen
-* **Betriebssystem:** Windows 10 oder Windows 11 (x64 empfohlen)
-* **IDE:** Visual Studio 2019 / 2022 / 2026 mit installierter Komponente **„C++ MFC für die neuesten Buildtools“**
-* **C++-Standard:** ISO C++17 (`/std:c++17`)
-### Kompilieren in Visual Studio
-1. `LyricsPlayer.sln` in Visual Studio öffnen.
-2. In der Symbolleiste **Release** und **x64** auswählen.
-3. Unter *Projekteigenschaften → C/C++ → Präprozessor* sicherstellen, dass `_SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING` gesetzt ist (und `QT_LIBRARY` **nicht** definiert ist).
-4. Projektmappe über **Erstellen → Projektmappe erstellen** (`Strg + Umschalt + B`) kompilieren.
-5. Die fertige Anwendung liegt anschließend unter `x64\Release\LyricsPlayer.exe`.
+* **Compiler:** C++17-kompatibler Compiler (MSVC 2022/2026, GCC oder Clang)
+* **Qt:** Qt 6.5 oder neuer (inkl. `QtMultimedia`, `QtNetwork`, `QtConcurrent`)
+* **CMake:** Version 3.16 oder neuer
+### Windows (Visual Studio / CMake)
+1. Projektordner in Visual Studio öffnen (oder über die Developer-Eingabeaufforderung bauen):
+```cmd
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="E:/Qt/6.12.1/msvc2022_64"
+cmake --build build --config Release
+cmake --install build --prefix out/install/x64-release
+```
+2. `windeployqt` kopiert beim Build automatisch alle benötigten Qt-DLLs und Multimedia-Plugins in das Zielverzeichnis.
+### Linux (Ubuntu / Debian / Mint)
+1. Abhängigkeiten installieren:
+```bash
+sudo apt update
+sudo apt install build-essential cmake qt6-base-dev qt6-multimedia-dev
+```
+2. Projekt kompilieren und starten:
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j\$(nproc)
+./build/LyricsPlayer
+```
+### macOS
+1. Qt 6 und CMake über Homebrew installieren:
+```bash
+brew install cmake qt@6
+```
+2. App-Bundle kompilieren:
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="\$(brew --prefix qt@6)"
+cmake --build build
+open build/LyricsPlayer.app
+```
+---
+## Windows-Setup erstellen (Inno Setup)
+1. Projekt im Modus **Release (`x64-release`)** erstellen und über CMake installieren (`out/install/x64-release`).
+2. `LyricsPlayerSetup.iss` mit **Inno Setup 6** öffnen und mit **`F9`** kompilieren.
+3. Der fertige Installer (`LyricsPlayer_Setup_x64_qt_win32.exe`) installiert das Programm ohne Administratorrechte (`PrivilegesRequired=lowest`) in das lokale Benutzerverzeichnis (`%LocalAppData%\Programs\LyricsPlayer`) und bindet eine vorhandene `LyricsPlayer.ini` mit ein, ohne bestehende Benutzerkonfigurationen bei Updates zu überschreiben.
 ---
 ## Konfiguration (`LyricsPlayer.ini`)
-Beim ersten Start legt die Anwendung automatisch eine portable `LyricsPlayer.ini` im aktuellen Arbeitsverzeichnis an:
+Existiert beim Programmstart noch keine `LyricsPlayer.ini` im Arbeitsverzeichnis, wird sie einmalig mit Standardwerten erzeugt. Bereits bestehende Dateien sowie benutzerdefinierte Werte (z. B. `FFmpeg/DownloadUrl`) werden nicht überschrieben.
 ```ini
 [Database]
 LastDbPath=MusicLibrary.db
@@ -93,6 +125,9 @@ FontName=Georgia
 FontSize=11
 FontBold=0
 FontItalic=0
+[FFmpeg]
+DownloadDir=.
+DownloadUrl=https://github.com
 ```
 ---
 ## Datenbankschema (SQLite3)
@@ -107,7 +142,7 @@ FilePath TEXT UNIQUE NOT NULL
 ```
 ---
 ## Bedienung & Tastenkürzel
-* **Leertaste (während Wiedergabe):** Setzt einen neuen Zeitstempel (`[mm:ss.xx]`) in der aktuell markierten Lyrics-Zeile und springt zur nächsten Zeile.
-* **Klick auf Cover-Bild:** Öffnet die vergrößerte Cover-Vorschau (`CCoverPreviewDlg`).
-* **Rechtsklick im Musikbaum:** Öffnet das Kontextmenü für Interpret, Album oder Einzeltitel (Cover verwalten, Lyrics laden, M3U/PDF erstellen, Explorer öffnen).
-* **Schieberegler unten rechts:** Steuert die Transparenz des Hintergrund-Wasserzeichens in der Lyrics-Anzeige in Echtzeit.
+* **Leertaste (während Wiedergabe):** Setzt einen neuen Zeitstempel (`[mm:ss.xx]`) in der aktuell ausgewählten Lyrics-Zeile und springt automatisch zur nächsten Zeile.
+* **Klick auf Cover-Bild:** Öffnet das vergrößerte Cover-Vorschaufenster (`CCoverPreviewDlg`).
+* **Rechtsklick im Musikbaum:** Öffnet das Kontextmenü für Interpret, Album oder Einzeltitel (Cover verwalten, Lyrics nachladen, M3U/PDF erstellen, im Dateimanager anzeigen).
+* **Schieberegler unten rechts:** Steuert die Transparenz des Pergament-Wasserzeichens in Echtzeit.
